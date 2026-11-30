@@ -23,6 +23,7 @@ struct PacketTableColumnServiceTests {
             "destinationPort",
             "protocol",
             "client",
+            "device",
             "domain",
             "streamID",
             "direction",
@@ -44,6 +45,7 @@ struct PacketTableColumnServiceTests {
         #expect(service.menuEntries.filter { !$0.isVisible }.map(\.identifier) == [
             "sourcePort",
             "destinationPort",
+            "device",
             "streamID",
             "direction",
             "deltaTime",

@@ -1107,6 +1107,7 @@ final class NetworkInspectorViewModel {
     private let preferences: NetworkInspectorPreferences
     private let sourceListService: PacketSourceListService
     private let pinService: PacketPinService
+    private var deviceMonitorObservers: [NSObjectProtocol] = []
     private let savedPacketService: SavedPacketService
     private let quickFilterService: PacketQuickFilterService
     private let customFilterService: PacketCustomFilterService
@@ -1273,6 +1274,16 @@ final class NetworkInspectorViewModel {
         workspace.subscribe(self)
         self.statusMetricsSnapshot = workspace.statusMetricsService.snapshot
         paneSelection.didChange = { [weak self] in self?.rebuildSnapshot() }
+        // iPhones and Android devices appear under Devices as soon as they're plugged in.
+        deviceMonitorObservers = [
+            NotificationCenter.default.addObserver(
+                forName: IOSDeviceMonitor.didChangeNotification, object: IOSDeviceMonitor.shared, queue: .main
+            ) { [weak self] _ in self?.applyPluggedDevices() },
+            NotificationCenter.default.addObserver(
+                forName: AndroidDeviceMonitor.didChangeNotification, object: AndroidDeviceMonitor.shared, queue: .main
+            ) { [weak self] _ in self?.applyPluggedDevices() },
+        ]
+        applyPluggedDevices()
         if freshPane {
             filterMode = .builder
             displayFilterText = ""
@@ -1417,6 +1428,8 @@ final class NetworkInspectorViewModel {
         delegate = nil
         endpointStatisticsIngestHandler = nil
         captureWorkspace.unsubscribe(self)
+        deviceMonitorObservers.forEach(NotificationCenter.default.removeObserver)
+        deviceMonitorObservers = []
     }
 
     // Command leases evaluate an inactive pane without subscribing it to live presentation updates.
@@ -2975,6 +2988,101 @@ final class NetworkInspectorViewModel {
         }
     }
 
+    private func applyPluggedDevices() {
+        let iPhones = (IOSDeviceMonitor.shared.inventory?.devices ?? []).map {
+            PacketSourceDevice(id: $0.udid, name: $0.name, kind: $0.isIPad ? .iPad : .iPhone)
+        }
+        let androids = (AndroidDeviceMonitor.shared.inventory?.devices ?? []).map {
+            PacketSourceDevice(id: $0.serial, name: $0.name, kind: .android)
+        }
+        sourceListService.updatePluggedDevices(iPhones + androids)
+        rebuildSnapshot()
+    }
+
+    // Add a device to the capture, so All holds this Mac's traffic and every device's: an iPhone's rvi interface,
+    // or with `packetStream`, an Android device's tcpdump read through adb (the capture then owns and closes it).
+    // With nothing capturing yet, this Mac's interface starts first. Completes with the error, if any.
+    func captureDevice(
+        interfaceName: String,
+        device: PacketSourceDevice,
+        packetStream: FileHandle? = nil,
+        completion: @escaping (TCPViewerCoreError?) -> Void
+    ) {
+        guard !isOffline, !isClosed else {
+            try? packetStream?.close()
+            completion(TCPViewerCoreError(
+                code: .liveSessionStartFailed,
+                message: "This tab shows a saved capture. Open a new tab to capture \(device.name)."
+            ))
+            return
+        }
+        let identifier = device.captureIdentifier
+        if sourceListService.rememberDevice(device, interfaceID: identifier) {
+            rebuildSnapshot()
+        }
+        let attach = { [weak self] in
+            guard let self else {
+                try? packetStream?.close()
+                return
+            }
+            let attached: (TCPViewerCoreError?) -> Void = { [weak self] error in
+                self?.rebuildSnapshot()
+                completion(error)
+            }
+            if let packetStream {
+                self.controller.attachLivePacketStream(interfaceName, fileHandle: packetStream, completion: attached)
+            } else {
+                self.controller.attachLiveInterface(interfaceName, recordedAs: identifier, completion: attached)
+            }
+        }
+        guard !snapshot.base.sessionState.canStop else {
+            attach()
+            return
+        }
+        if let macInterface = macCaptureInterfaceID(), macInterface != snapshot.base.sessionState.selectedInterfaceID {
+            selectInterface(macInterface)
+        }
+        cancelWiresharkFilterEvaluation(clearMembership: true)
+        restorePersistentDocumentState()
+        controller.startLiveCapture { [weak self] in
+            guard let self else { return }
+            self.rebuildSnapshot()
+            let session = self.snapshot.base.sessionState
+            guard session.canStop else {
+                try? packetStream?.close()
+                completion(session.lastError ?? TCPViewerCoreError(code: .liveSessionStartFailed, message: "This Mac's capture didn't start."))
+                return
+            }
+            attach()
+        }
+    }
+
+    /// Stops capturing one device; this Mac's capture and the other devices carry on.
+    func stopDeviceCapture(interfaceName: String) {
+        controller.detachLiveInterface(interfaceName) { [weak self] _ in
+            self?.rebuildSnapshot()
+        }
+    }
+
+    /// Shows the device's packets once they arrive.
+    func showDevicePackets(_ device: PacketSourceDevice) {
+        selectSourceListWhenAvailable(.device(device.captureIdentifier, .allPackets))
+    }
+
+    // This Mac's own interface for a capture that devices join: the current one unless it's a device's,
+    // else the default route, else any capturable interface.
+    private func macCaptureInterfaceID() -> String? {
+        let session = snapshot.base.sessionState
+        let candidates = session.interfaceInventory.filter { $0.isSelectable && !DeviceCaptureInterface.isDevice($0.id) }
+        if let selected = session.selectedInterfaceID, candidates.contains(where: { $0.id == selected }) {
+            return selected
+        }
+        if let route = session.activeInterfaceID, candidates.contains(where: { $0.id == route }) {
+            return route
+        }
+        return candidates.first?.id
+    }
+
     func pauseLiveCapture(completion: (() -> Void)? = nil) {
         guard !isOffline, !isClosed else { completion?(); return }
         controller.pauseLiveCapture { [weak self] in
@@ -3863,6 +3971,7 @@ final class NetworkInspectorViewModel {
     }
 
     deinit {
+        deviceMonitorObservers.forEach(NotificationCenter.default.removeObserver)
         pendingRebuildWorkItem?.cancel()
         activePacketTableFilterJob?.cancellationToken.cancel()
         lifetimeCancellation.cancel()

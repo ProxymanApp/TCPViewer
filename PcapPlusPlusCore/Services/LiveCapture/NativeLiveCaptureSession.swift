@@ -133,6 +133,18 @@ public final class NativeLiveCaptureSession: LiveCaptureSessionProviding, @unche
         state.healthSnapshot(completion: completion)
     }
 
+    public func attachInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping TCPViewerVoidCompletion) {
+        state.attachInterface(interfaceID, recordedAs: identifier, completion: completion)
+    }
+
+    public func attachPacketStream(_ interfaceID: String, fileHandle: FileHandle, completion: @escaping TCPViewerVoidCompletion) {
+        state.attachPacketStream(interfaceID, fileHandle: fileHandle, completion: completion)
+    }
+
+    public func detachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
+        state.detachInterface(interfaceID, completion: completion)
+    }
+
     #if DEBUG
     public func debugMemorySnapshot() -> LiveCaptureSessionDebugSnapshot {
         state.debugMemorySnapshot()
@@ -499,6 +511,38 @@ private final class NativeLiveCaptureSessionState: @unchecked Sendable {
     func healthSnapshot(completion: @escaping (CaptureHealthSnapshot) -> Void) {
         queue.async {
             completion(self.health)
+        }
+    }
+
+    // Opening a device's handle and joining its loop are blocking, so they run on the session queue.
+    func attachInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping TCPViewerVoidCompletion) {
+        queue.async {
+            completion(Result {
+                do {
+                    try self.nativeSession.attachInterface(interfaceID, recordedAs: identifier)
+                } catch {
+                    throw NativeBridgeMapper.coreError(error, defaultCode: .liveSessionControlFailed)
+                }
+            })
+        }
+    }
+
+    func attachPacketStream(_ interfaceID: String, fileHandle: FileHandle, completion: @escaping TCPViewerVoidCompletion) {
+        queue.async {
+            completion(Result {
+                do {
+                    try self.nativeSession.attachPacketStream(interfaceID, fileHandle: fileHandle)
+                } catch {
+                    throw NativeBridgeMapper.coreError(error, defaultCode: .liveSessionControlFailed)
+                }
+            })
+        }
+    }
+
+    func detachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
+        queue.async {
+            self.nativeSession.detachInterface(interfaceID)
+            completion(.success(()))
         }
     }
 

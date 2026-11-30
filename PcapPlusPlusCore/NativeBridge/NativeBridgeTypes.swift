@@ -170,12 +170,20 @@ final class PCPPNativePacketCaptureMetadataDescriptor {
     let truncated: Bool
     let packetComment: String?
     let interfaceName: String?
+    let remoteCapture: NativeRemoteCaptureMetadata?
 
-    init(linkType: PCPPNativeLinkType, truncated: Bool, packetComment: String?, interfaceName: String?) {
+    init(
+        linkType: PCPPNativeLinkType,
+        truncated: Bool,
+        packetComment: String?,
+        interfaceName: String?,
+        remoteCapture: NativeRemoteCaptureMetadata? = nil
+    ) {
         self.linkType = linkType
         self.truncated = truncated
         self.packetComment = packetComment
         self.interfaceName = interfaceName
+        self.remoteCapture = remoteCapture
     }
 }
 
@@ -278,6 +286,7 @@ final class PCPPNativeCaptureHealthDescriptor {
     let packetsObserved: UInt64
     let lastUpdated: Date?
     let statusMessage: String?
+    let attachedInterfaces: [String]
 
     init(
         packetsReceived: UInt64,
@@ -285,7 +294,8 @@ final class PCPPNativeCaptureHealthDescriptor {
         packetsDroppedByInterface: UInt64,
         packetsObserved: UInt64,
         lastUpdated: Date?,
-        statusMessage: String?
+        statusMessage: String?,
+        attachedInterfaces: [String] = []
     ) {
         self.packetsReceived = packetsReceived
         self.packetsDropped = packetsDropped
@@ -293,6 +303,7 @@ final class PCPPNativeCaptureHealthDescriptor {
         self.packetsObserved = packetsObserved
         self.lastUpdated = lastUpdated
         self.statusMessage = statusMessage
+        self.attachedInterfaces = attachedInterfaces
     }
 }
 

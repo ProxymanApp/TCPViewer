@@ -15,8 +15,14 @@ enum NetworkInspectorWorkspaceMode: String, CaseIterable, Identifiable, Sendable
     case timeline
     case map
     case errors
+    case device
 
     var id: String { rawValue }
+
+    /// Overview and Device take the whole content area: no packet table, inspector, or packet filters.
+    var replacesPacketWorkspace: Bool {
+        self == .overview || self == .device
+    }
 
     var title: String {
         switch self {
@@ -32,6 +38,8 @@ enum NetworkInspectorWorkspaceMode: String, CaseIterable, Identifiable, Sendable
             "Map"
         case .errors:
             "Errors"
+        case .device:
+            "Device"
         }
     }
 
@@ -49,6 +57,8 @@ enum NetworkInspectorWorkspaceMode: String, CaseIterable, Identifiable, Sendable
             "map"
         case .errors:
             "exclamationmark.triangle"
+        case .device:
+            "iphone"
         }
     }
 
@@ -66,6 +76,8 @@ enum NetworkInspectorWorkspaceMode: String, CaseIterable, Identifiable, Sendable
             "Network map analysis is prepared for a future topology view."
         case .errors:
             "Error triage is prepared for a future diagnostics view."
+        case .device:
+            "Connect an iPhone, iPad or Android device to capture its traffic."
         }
     }
 }
@@ -222,6 +234,8 @@ struct PacketTableRow: Identifiable, Sendable, Hashable {
     let domainName: String?
     let clientIconFilePath: String?
     let hasClient: Bool
+    /// The device's interface for a packet captured from an iPhone, iPad or Android device.
+    let deviceInterfaceID: String?
     let followStreamProtocol: FollowStreamProtocol?
     var canFollowStream: Bool { followStreamProtocol != nil }
     let timestamp: Date
@@ -234,6 +248,8 @@ struct PacketTableRow: Identifiable, Sendable, Hashable {
     let destinationPortText: String
     let domainText: String
     let clientText: String
+    /// This Mac or the device's interface; the table swaps in the device's name from the sidebar.
+    let deviceText: String
     let protocolText: String
     let streamIDText: String
     let directionText: String
@@ -275,6 +291,7 @@ struct PacketTableRow: Identifiable, Sendable, Hashable {
         self.domainName = packet.domainName?.tcpviewerNativeCopy
         self.clientIconFilePath = (clientIconFilePath ?? PacketClientIconPathResolver.iconFilePath(for: packet.client))?.tcpviewerNativeCopy
         self.hasClient = packet.client != nil
+        self.deviceInterfaceID = PacketSourceListClassifier.deviceInterfaceID(for: packet)?.tcpviewerNativeCopy
         self.followStreamProtocol = packet.followStreamID?.streamProtocol
         self.timestamp = packet.timestamp
         self.streamID = packet.streamID
@@ -286,6 +303,8 @@ struct PacketTableRow: Identifiable, Sendable, Hashable {
         self.destinationPortText = NetworkInspectorFormatters.portLabel(packet.endpoints.destination.port)
         self.domainText = (packet.domainName ?? "-").tcpviewerNativeCopy
         self.clientText = (packet.client?.displayName ?? "-").tcpviewerNativeCopy
+        // A file can come from anywhere; only a live capture's own interfaces are this Mac.
+        self.deviceText = deviceInterfaceID.map(DeviceCaptureInterface.placeholderName) ?? (packet.source == .live ? "This Mac" : "-")
         self.protocolText = NetworkInspectorFormatters.protocolLabel(for: packet).tcpviewerNativeCopy
         self.streamIDText = packet.streamID.map(String.init) ?? "-"
         self.directionText = NetworkInspectorFormatters.directionLabel(packet.direction)
@@ -356,6 +375,8 @@ struct PacketTableRow: Identifiable, Sendable, Hashable {
             domainText
         case .client:
             clientText
+        case .device:
+            deviceText
         case .protocol:
             protocolText
         case .streamID:

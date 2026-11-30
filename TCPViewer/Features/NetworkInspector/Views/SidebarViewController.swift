@@ -23,6 +23,14 @@ protocol SidebarViewControllerDelegate: AnyObject {
     func sidebarViewController(_ controller: SidebarViewController, didRequestPin targets: [PacketSourceListPinTarget])
     func sidebarViewController(_ controller: SidebarViewController, didRequestDelete action: PacketSourceListDeletionAction)
     func sidebarViewController(_ controller: SidebarViewController, didRequestExport selection: PacketSourceListSelection, format: CaptureFileFormat)
+    /// A USB device's row without captured traffic: show that device's Device page.
+    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice deviceID: String)
+}
+
+extension SidebarViewControllerDelegate {
+    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice deviceID: String) {
+        sidebarViewController(controller, didSelectWorkspaceMode: .device)
+    }
 }
 
 enum SidebarOutlineReloadTiming: Equatable {
@@ -233,7 +241,8 @@ private final class SidebarViewModel {
         if let selection = item.sourceItem.selection {
             itemIDBySelection[selection] = item.sourceItem.id
         }
-        if let workspaceMode = item.sourceItem.workspaceMode {
+        // The first row of a mode owns it: Device's guide row, not a device row that also opens it.
+        if let workspaceMode = item.sourceItem.workspaceMode, itemIDByWorkspaceMode[workspaceMode] == nil {
             itemIDByWorkspaceMode[workspaceMode] = item.sourceItem.id
         }
 
@@ -673,8 +682,8 @@ final class SidebarViewController: NSViewController {
     }
 
     private func syncSelection(scrollToSelection: Bool = false) {
-        if viewModel.workspaceMode == .overview,
-           let selectedItem = viewModel.item(for: .overview) {
+        if viewModel.workspaceMode.replacesPacketWorkspace,
+           let selectedItem = viewModel.item(for: viewModel.workspaceMode) {
             let row = outlineView.row(forItem: selectedItem)
             if row >= 0 {
                 selectOutlineRows(IndexSet(integer: row), scrollToSelection: scrollToSelection)
@@ -1017,7 +1026,9 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
             return
         }
 
-        if let workspaceMode = item.sourceItem.workspaceMode {
+        if let deviceID = item.sourceItem.deviceID {
+            delegate?.sidebarViewController(self, didSelectDevice: deviceID)
+        } else if let workspaceMode = item.sourceItem.workspaceMode {
             delegate?.sidebarViewController(self, didSelectWorkspaceMode: workspaceMode)
         } else {
             delegate?.sidebarViewController(self, didSelect: item.sourceItem.selection)

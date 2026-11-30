@@ -112,7 +112,7 @@ final class PacketQuickFilterViewController: NSTitlebarAccessoryViewController {
     }
 
     func render(snapshot: NetworkInspectorSnapshot) {
-        let isAvailable = snapshot.workspaceMode != .overview
+        let isAvailable = !snapshot.workspaceMode.replacesPacketWorkspace
         view.isHidden = !isAvailable
         preferredContentSize = NSSize(width: 0, height: isAvailable ? Metrics.height : 0)
         heightConstraint?.constant = isAvailable ? Metrics.height : 0

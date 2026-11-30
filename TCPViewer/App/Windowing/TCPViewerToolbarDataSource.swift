@@ -575,7 +575,7 @@ private final class TCPViewerToolbarViewModel {
         canSaveAs = snapshot.base.documentState.canSaveAs
         canExport = snapshot.totalPacketCount > 0 && snapshot.base.loadState.progress.phase != .loading
         isInspectorVisible = snapshot.isInspectorVisible
-        canUseInspector = snapshot.workspaceMode != .overview
+        canUseInspector = !snapshot.workspaceMode.replacesPacketWorkspace
         inspectorPlacement = snapshot.inspectorPlacement
         bpfCaptureFilter = snapshot.base.filterState.normalizedCaptureFilter
         helperError = viewModel.isOffline ? nil : Self.helperError(for: viewModel.networkHelperToolSnapshot)
@@ -665,7 +665,11 @@ private final class TCPViewerToolbarViewModel {
                 return "selected interface"
             }
 
-            return interface.friendlyName ?? interface.displayName
+            // USB devices added to the capture follow this Mac's interface, by the names their sidebar rows use.
+            let attached = snapshot.base.sessionState.health.attachedInterfaceIDs
+            let names = attached.isEmpty ? [:] : snapshot.sourceListSnapshot.deviceNamesByInterface
+            let devices = attached.map { names[$0] ?? $0 }
+            return ([interface.friendlyName ?? interface.displayName] + devices).joined(separator: " + ")
         }
 
         if snapshot.base.loadState.progress.phase == .loading {

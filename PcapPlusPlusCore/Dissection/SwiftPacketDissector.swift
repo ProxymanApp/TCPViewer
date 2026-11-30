@@ -31,6 +31,8 @@ struct NativePacketRecord: Sendable {
     let packetFlags: UInt32?
     /// Classic PCAP has no interface or section blocks, so Wireshark shows no interface for it.
     let isClassicPCAP: Bool
+    /// The iOS device process and direction from a PKTAP header (iPhone capture over USB); nil elsewhere.
+    let remoteCapture: NativeRemoteCaptureMetadata?
 
     init(
         identifier: UInt64,
@@ -50,7 +52,8 @@ struct NativePacketRecord: Sendable {
         textStyle: PacketTextStyle = .plain,
         interfaceDescription: String? = nil,
         packetFlags: UInt32? = nil,
-        isClassicPCAP: Bool = false
+        isClassicPCAP: Bool = false,
+        remoteCapture: NativeRemoteCaptureMetadata? = nil
     ) {
         self.identifier = identifier
         self.packetNumber = packetNumber
@@ -70,6 +73,7 @@ struct NativePacketRecord: Sendable {
         self.interfaceDescription = interfaceDescription
         self.packetFlags = packetFlags
         self.isClassicPCAP = isClassicPCAP
+        self.remoteCapture = remoteCapture
     }
 
     var capturedLength: Int {
@@ -229,7 +233,8 @@ enum SwiftPacketDissector {
             linkType: nativeLinkType(record.linkLayerType),
             truncated: record.rawBytes.count < record.originalLength,
             packetComment: record.packetComment,
-            interfaceName: record.interfaceName
+            interfaceName: record.interfaceName,
+            remoteCapture: record.remoteCapture
         )
         let summary = PCPPNativePacketSummaryDescriptor(
             identifier: record.identifier,

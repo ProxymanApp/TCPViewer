@@ -46,16 +46,47 @@ enum PacketSourceListSelection: Hashable, Sendable {
     case domains
     case domain(PacketSourceDomainKey)
     case ipAddress(PacketSourceIPAddressKey)
+    /// A USB iPhone or iPad's packets, by the rvi interface they were captured on, narrowed by an unscoped selection.
+    indirect case device(String, PacketSourceListSelection)
 
     var isImportedFileSelection: Bool {
         switch self {
         case .file, .fileApps, .fileApp, .fileAppDomain, .fileAppIPAddress, .fileDomains, .fileDomain, .fileIPAddress:
             return true
         case .allPackets, .pinned, .pinnedItem, .pinnedItemDomain, .pinnedItemIPAddress,
-                .saved, .files, .apps, .app, .appDomain, .appIPAddress, .domains, .domain, .ipAddress:
+                .saved, .files, .apps, .app, .appDomain, .appIPAddress, .domains, .domain, .ipAddress, .device:
             return false
         }
     }
+}
+
+/// A plugged-in device as the sidebar names it: a USB iPhone or iPad, or an Android device or emulator.
+struct PacketSourceDevice: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case iPhone, iPad, android
+
+        var systemImageName: String {
+            switch self {
+            case .iPhone: "iphone"
+            case .iPad: "ipad"
+            case .android: "smartphone"
+            }
+        }
+    }
+
+    /// The iPhone's UDID or the Android device's adb serial.
+    let id: String
+    let name: String
+    let kind: Kind
+
+    /// The interface ID this device's packets are recorded under. rvictl hands the next device the same rvi0
+    /// once the last one stops, so an iPhone's packets are keyed by device, not by interface name; an Android
+    /// device's adb stream is already its own (`adb:<serial>`).
+    var captureIdentifier: String {
+        kind == .android ? AndroidDevice.interfaceID(serial: id) : Self.captureIdentifier(udid: id)
+    }
+
+    static func captureIdentifier(udid: String) -> String { "rvi@\(udid)" }
 }
 
 enum PacketSourceListItemKind: Hashable, Sendable {
@@ -76,6 +107,8 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
     let kind: PacketSourceListItemKind
     let selection: PacketSourceListSelection?
     let workspaceMode: NetworkInspectorWorkspaceMode?
+    /// Set on a plugged-in device's row before it has traffic: selecting it opens that device's Device page.
+    let deviceID: String?
     let children: [PacketSourceListItem]
 
     init(
@@ -87,6 +120,7 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
         kind: PacketSourceListItemKind,
         selection: PacketSourceListSelection?,
         workspaceMode: NetworkInspectorWorkspaceMode? = nil,
+        deviceID: String? = nil,
         children: [PacketSourceListItem]
     ) {
         self.id = id
@@ -97,6 +131,7 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
         self.kind = kind
         self.selection = selection
         self.workspaceMode = workspaceMode
+        self.deviceID = deviceID
         self.children = children
     }
 
@@ -143,6 +178,18 @@ struct PacketSourceListSnapshot: Equatable, Sendable {
         })
     }
 
+    /// Captured devices' names by rvi interface; looks only at the Devices group, so it's cheap on every render.
+    var deviceNamesByInterface: [String: String] {
+        guard let devices = roots.first(where: { $0.id == PacketSourceListTreeBuilder.devicesGroupID }) else { return [:] }
+        var names: [String: String] = [:]
+        for row in devices.children {
+            if case .device(let interfaceID, .allPackets) = row.selection {
+                names[interfaceID] = row.title
+            }
+        }
+        return names
+    }
+
     func contains(selection: PacketSourceListSelection) -> Bool {
         if selection == .allPackets {
             return true
@@ -166,8 +213,8 @@ struct PacketSourceListSnapshot: Equatable, Sendable {
     }
 
     private static func filtered(item: PacketSourceListItem, matching filterText: String) -> PacketSourceListItem? {
-        // Capture navigation stays available while the text field filters packet sources.
-        if item.id == PacketSourceListTreeBuilder.captureGroupID {
+        // Capture and Device navigation stay available while the text field filters packet sources.
+        if item.id == PacketSourceListTreeBuilder.captureGroupID || item.id == PacketSourceListTreeBuilder.devicesGroupID {
             return item
         }
         if item.title.localizedCaseInsensitiveContains(filterText) {
@@ -254,6 +301,12 @@ enum PacketSourceListCopyPolicy {
               let selection = item.selection else {
             return nil
         }
+        if case .device(_, let scoped) = selection {
+            return action(for: PacketSourceListItem(
+                id: item.id, title: item.title, systemImageName: nil, iconFilePath: nil, count: item.count,
+                kind: item.kind, selection: scoped, children: []
+            ))
+        }
 
         // Limit copying to concrete app/domain/IP rows so group placeholders are not mislabeled.
         switch selection {
@@ -302,7 +355,7 @@ enum PacketSourceListExportPolicy {
         switch selection {
         case .pinned, .pinnedItem, .pinnedItemDomain, .pinnedItemIPAddress,
                 .files, .file, .fileApps, .fileApp, .fileAppDomain, .fileAppIPAddress, .fileDomains, .fileDomain, .fileIPAddress,
-                .saved, .apps, .app, .appDomain, .appIPAddress, .domains, .domain, .ipAddress:
+                .saved, .apps, .app, .appDomain, .appIPAddress, .domains, .domain, .ipAddress, .device:
             return selection
         case .allPackets:
             return nil
@@ -509,7 +562,15 @@ enum PacketSourceListClassifier {
             return ipAddressIdentities(for: packet).contains { $0.key == key }
         case .pinnedItemDomain, .pinnedItemIPAddress:
             return false
+        case .device(let interfaceID, let scoped):
+            return packet.interfaceID == interfaceID && matches(packet, selection: scoped)
         }
+    }
+
+    /// Packets captured from a device arrive on its own interface: an iPhone's rvi one, an Android device's adb stream.
+    static func deviceInterfaceID(for packet: PacketSummary) -> String? {
+        guard let interfaceID = packet.interfaceID, DeviceCaptureInterface.isDevice(interfaceID) else { return nil }
+        return interfaceID
     }
 
     private static func firstNonEmpty(_ values: [String?]) -> String? {
@@ -591,6 +652,7 @@ enum PacketSourceListPacketMatcher {
 final class PacketSourceListService {
     fileprivate struct PacketBucketAssignment: Equatable {
         var fileID: ImportedCaptureFileID?
+        var deviceInterfaceID: String?
         var appIdentity: PacketSourceClientIdentity?
         var domainIdentity: PacketSourceDomainIdentity
         var ipAddressIdentities: [PacketSourceIPAddressIdentity]
@@ -612,6 +674,13 @@ final class PacketSourceListService {
     private var importedFilesByID: [ImportedCaptureFileID: ImportedCaptureFile] = [:]
     private var importedFileBuckets: [ImportedCaptureFileID: PacketSourceListTreeBuilder.ImportedFileBucket] = [:]
     private var importedFileOrder: [ImportedCaptureFileID] = []
+    private var deviceBuckets: [String: PacketSourceListTreeBuilder.DeviceBucket] = [:]
+    private var deviceOrder: [String] = []
+    /// USB devices plugged in now (from the device monitor) and the device behind each captured rvi interface.
+    private var pluggedDevices: [PacketSourceDevice] = []
+    private var devicesByInterface: [String: PacketSourceDevice] = [:]
+    private var devicesRevision: UInt64 = 0
+    private var snapshotDevicesRevision: UInt64?
     private var packetAssignmentsByID: [PacketSummary.ID: PacketBucketAssignment] = [:]
     private var pinnedItems: [PacketPin] = []
     private var pinnedPacketCountsByID: [PacketPinID: Int] = [:]
@@ -633,6 +702,8 @@ final class PacketSourceListService {
         importedFilesByID.removeAll(keepingCapacity: false)
         importedFileBuckets.removeAll(keepingCapacity: false)
         importedFileOrder.removeAll(keepingCapacity: false)
+        deviceBuckets.removeAll(keepingCapacity: false)
+        deviceOrder.removeAll(keepingCapacity: false)
         packetAssignmentsByID.removeAll(keepingCapacity: false)
         pinnedItems = []
         pinnedPacketCountsByID.removeAll(keepingCapacity: false)
@@ -667,6 +738,24 @@ final class PacketSourceListService {
         return true
     }
 
+    /// The devices plugged in now; returns whether the sidebar changes.
+    @discardableResult
+    func updatePluggedDevices(_ devices: [PacketSourceDevice]) -> Bool {
+        guard devices != pluggedDevices else { return false }
+        pluggedDevices = devices
+        devicesRevision &+= 1
+        return true
+    }
+
+    /// Names the device captured on `interfaceID`, so its row keeps its name after it's unplugged.
+    @discardableResult
+    func rememberDevice(_ device: PacketSourceDevice, interfaceID: String) -> Bool {
+        guard devicesByInterface[interfaceID] != device else { return false }
+        devicesByInterface[interfaceID] = device
+        devicesRevision &+= 1
+        return true
+    }
+
     #if DEBUG
     func debugMemorySnapshot() -> PacketSourceListDebugSnapshot {
         PacketSourceListDebugSnapshot(
@@ -685,7 +774,8 @@ final class PacketSourceListService {
         let didChangePinnedItems = self.pinnedItems != pinnedItems
         guard packetRevision != ingestState.packetRevision ||
                 didChangePinnedItems ||
-                self.savedPacketCount != savedPacketCount else {
+                self.savedPacketCount != savedPacketCount ||
+                snapshotDevicesRevision != devicesRevision else {
             return cachedSnapshot
         }
 
@@ -694,6 +784,13 @@ final class PacketSourceListService {
         importedFilesByID = [:]
         for file in ingestState.importedFiles where importedFilesByID[file.id] == nil {
             importedFilesByID[file.id] = file
+        }
+
+        // Same packets, new device list or saved count: nothing needs bucketing again.
+        if packetRevision == ingestState.packetRevision,
+           packetLineageRevision == ingestState.packetLineageRevision,
+           !didChangePinnedItems {
+            return storeSnapshot(for: ingestState)
         }
 
         if packetLineageRevision == ingestState.packetLineageRevision,
@@ -731,6 +828,8 @@ final class PacketSourceListService {
         ipAddressOrder = []
         importedFileBuckets = [:]
         importedFileOrder = []
+        deviceBuckets = [:]
+        deviceOrder = []
         packetAssignmentsByID.removeAll(keepingCapacity: true)
         pinnedPacketCountsByID.removeAll(keepingCapacity: true)
         syncImportedFileBuckets(with: ingestState.importedFiles)
@@ -773,6 +872,7 @@ final class PacketSourceListService {
     private func makeAssignment(for packet: PacketSummary, in ingestState: PacketIngestState) -> PacketBucketAssignment {
         PacketBucketAssignment(
             fileID: ingestState.importedPacketReference(for: packet.id)?.fileID,
+            deviceInterfaceID: PacketSourceListClassifier.deviceInterfaceID(for: packet),
             appIdentity: PacketSourceListClassifier.clientIdentity(
                 for: packet,
                 iconFilePathOverride: ingestState.tcpviewSessionClientIconFilePath(for: packet.client)
@@ -818,6 +918,18 @@ final class PacketSourceListService {
                 ipAddressIdentities: assignment.ipAddressIdentities
             )
             importedFileBuckets[fileID] = fileBucket
+        }
+
+        if let interfaceID = assignment.deviceInterfaceID {
+            if deviceBuckets[interfaceID] == nil {
+                deviceOrder.append(interfaceID)
+                deviceBuckets[interfaceID] = PacketSourceListTreeBuilder.DeviceBucket(interfaceID: interfaceID)
+            }
+            deviceBuckets[interfaceID]?.traffic.increment(
+                appIdentity: assignment.appIdentity,
+                domainIdentity: assignment.domainIdentity,
+                ipAddressIdentities: assignment.ipAddressIdentities
+            )
         }
 
         if let appIdentity = assignment.appIdentity {
@@ -868,6 +980,20 @@ final class PacketSourceListService {
             }
         }
 
+        if let interfaceID = assignment.deviceInterfaceID, var bucket = deviceBuckets[interfaceID] {
+            bucket.traffic.decrement(
+                appIdentity: assignment.appIdentity,
+                domainIdentity: assignment.domainIdentity,
+                ipAddressIdentities: assignment.ipAddressIdentities
+            )
+            if bucket.traffic.packetCount <= 0 {
+                deviceBuckets.removeValue(forKey: interfaceID)
+                deviceOrder.removeAll { $0 == interfaceID }
+            } else {
+                deviceBuckets[interfaceID] = bucket
+            }
+        }
+
         if let appIdentity = assignment.appIdentity, var bucket = appBuckets[appIdentity.key] {
             bucket.decrement(
                 domainIdentity: assignment.domainIdentity,
@@ -908,15 +1034,41 @@ final class PacketSourceListService {
         decrementPinnedCounts(for: assignment)
     }
 
+    // Plugged-in devices first (with their latest captured interface), then captured devices that have left.
+    private func makeDeviceRows() -> [PacketSourceListTreeBuilder.DeviceRow] {
+        var rows: [PacketSourceListTreeBuilder.DeviceRow] = []
+        var shownInterfaces = Set<String>()
+        for device in pluggedDevices {
+            let interfaceID = deviceOrder.last { devicesByInterface[$0]?.id == device.id }
+                ?? devicesByInterface.first { $0.value.id == device.id }?.key
+            if let interfaceID { shownInterfaces.insert(interfaceID) }
+            rows.append(PacketSourceListTreeBuilder.DeviceRow(
+                id: device.id, name: device.name, kind: device.kind,
+                interfaceID: interfaceID, traffic: interfaceID.flatMap { deviceBuckets[$0]?.traffic }
+            ))
+        }
+        for interfaceID in deviceOrder where !shownInterfaces.contains(interfaceID) {
+            let device = devicesByInterface[interfaceID]
+            rows.append(PacketSourceListTreeBuilder.DeviceRow(
+                id: "interface:\(interfaceID)", name: device?.name ?? DeviceCaptureInterface.placeholderName(interfaceID),
+                kind: device?.kind ?? (interfaceID.hasPrefix(AndroidDevice.interfaceIDPrefix) ? .android : .iPhone),
+                interfaceID: interfaceID, traffic: deviceBuckets[interfaceID]?.traffic
+            ))
+        }
+        return rows
+    }
+
     private func storeSnapshot(for ingestState: PacketIngestState) -> PacketSourceListSnapshot {
         packetRevision = ingestState.packetRevision
         packetLineageRevision = ingestState.packetLineageRevision
         sourcePacketCount = ingestState.packets.count
+        snapshotDevicesRevision = devicesRevision
         cachedSnapshot = PacketSourceListTreeBuilder.makeSnapshot(
             appBuckets: appOrder.compactMap { appBuckets[$0] },
             domainBuckets: domainOrder.compactMap { domainBuckets[$0] },
             ipAddressBuckets: ipAddressOrder.compactMap { ipAddressBuckets[$0] },
             importedFileBuckets: importedFileOrder.compactMap { importedFileBuckets[$0] },
+            devices: makeDeviceRows(),
             pinnedBuckets: pinnedItems.map { pin in
                 let pinnedAppBucket = pin.clientKey.map { PacketSourceClientKey(rawValue: $0) }.flatMap { appBuckets[$0] }
                 return PacketSourceListTreeBuilder.PinnedBucket(
@@ -1094,8 +1246,8 @@ enum PacketSourceListTreeBuilder {
         var packetCount = 0
     }
 
-    struct ImportedFileBucket: Equatable, Sendable {
-        var file: ImportedCaptureFile
+    /// Counts per app, domain and IP address inside one scope: an imported file or a USB device.
+    struct ScopedTrafficBucket: Equatable, Sendable {
         var packetCount = 0
         private var appBuckets: [PacketSourceClientKey: AppBucket] = [:]
         private var appOrder: [PacketSourceClientKey] = []
@@ -1103,10 +1255,6 @@ enum PacketSourceListTreeBuilder {
         private var domainOrder: [PacketSourceDomainKey] = []
         private var ipAddressBuckets: [PacketSourceIPAddressKey: IPAddressBucket] = [:]
         private var ipAddressOrder: [PacketSourceIPAddressKey] = []
-
-        init(file: ImportedCaptureFile) {
-            self.file = file
-        }
 
         var orderedAppBuckets: [AppBucket] {
             appOrder.compactMap { appBuckets[$0] }
@@ -1206,6 +1354,52 @@ enum PacketSourceListTreeBuilder {
         }
     }
 
+    struct ImportedFileBucket: Equatable, Sendable {
+        var file: ImportedCaptureFile
+        private(set) var traffic = ScopedTrafficBucket()
+
+        init(file: ImportedCaptureFile) {
+            self.file = file
+        }
+
+        var packetCount: Int { traffic.packetCount }
+        var orderedAppBuckets: [AppBucket] { traffic.orderedAppBuckets }
+        var orderedDomainBuckets: [DomainBucket] { traffic.orderedDomainBuckets }
+        var orderedIPAddressBuckets: [IPAddressBucket] { traffic.orderedIPAddressBuckets }
+
+        mutating func increment(
+            appIdentity: PacketSourceClientIdentity?,
+            domainIdentity: PacketSourceDomainIdentity,
+            ipAddressIdentities: [PacketSourceIPAddressIdentity]
+        ) {
+            traffic.increment(appIdentity: appIdentity, domainIdentity: domainIdentity, ipAddressIdentities: ipAddressIdentities)
+        }
+
+        mutating func decrement(
+            appIdentity: PacketSourceClientIdentity?,
+            domainIdentity: PacketSourceDomainIdentity,
+            ipAddressIdentities: [PacketSourceIPAddressIdentity]
+        ) {
+            traffic.decrement(appIdentity: appIdentity, domainIdentity: domainIdentity, ipAddressIdentities: ipAddressIdentities)
+        }
+    }
+
+    /// One USB iPhone or iPad's traffic, by the rvi interface it was captured on.
+    struct DeviceBucket: Equatable, Sendable {
+        let interfaceID: String
+        var traffic = ScopedTrafficBucket()
+    }
+
+    /// One row under Devices: a device that's plugged in, captured, or both.
+    struct DeviceRow: Equatable, Sendable {
+        /// The UDID or adb serial, or `interface:<id>` for a captured device that has left.
+        let id: String
+        let name: String
+        let kind: PacketSourceDevice.Kind
+        let interfaceID: String?
+        let traffic: ScopedTrafficBucket?
+    }
+
     struct PinnedBucket: Equatable, Sendable {
         let pin: PacketPin
         var packetCount = 0
@@ -1216,6 +1410,8 @@ enum PacketSourceListTreeBuilder {
     static let favoritesGroupID = "group:favorites"
     static let captureGroupID = "group:capture"
     static let overviewItemID = "capture:overview"
+    static let devicesGroupID = "group:devices"
+    static let deviceItemID = "devices:device"
     static let filesGroupID = "group:files"
     static let allGroupID = "group:all"
     static let pinnedFolderID = "favorite:pinned"
@@ -1224,6 +1420,7 @@ enum PacketSourceListTreeBuilder {
 
     static let defaultExpandedItemIDs: Set<String> = [
         captureGroupID,
+        devicesGroupID,
         favoritesGroupID,
         filesGroupID,
         allGroupID,
@@ -1237,6 +1434,7 @@ enum PacketSourceListTreeBuilder {
         domainBuckets: [DomainBucket],
         ipAddressBuckets: [IPAddressBucket] = [],
         importedFileBuckets: [ImportedFileBucket] = [],
+        devices: [DeviceRow] = [],
         pinnedBuckets: [PinnedBucket] = [],
         savedPacketCount: Int = 0
     ) -> PacketSourceListSnapshot {
@@ -1246,6 +1444,7 @@ enum PacketSourceListTreeBuilder {
                 domainBuckets: domainBuckets,
                 ipAddressBuckets: ipAddressBuckets,
                 importedFileBuckets: importedFileBuckets,
+                devices: devices,
                 pinnedBuckets: pinnedBuckets,
                 savedPacketCount: savedPacketCount
             )
@@ -1257,6 +1456,7 @@ enum PacketSourceListTreeBuilder {
         domainBuckets: [DomainBucket],
         ipAddressBuckets: [IPAddressBucket] = [],
         importedFileBuckets: [ImportedFileBucket] = [],
+        devices: [DeviceRow] = [],
         pinnedBuckets: [PinnedBucket] = [],
         savedPacketCount: Int = 0
     ) -> [PacketSourceListItem] {
@@ -1307,63 +1507,28 @@ enum PacketSourceListTreeBuilder {
             )
         }
         let importedFileItems = importedFileBuckets.map { bucket in
-            let appChildren = bucket.orderedAppBuckets.map { appBucket in
-                PacketSourceListItem(
-                    id: "file:\(bucket.file.id.rawValue):app:\(appBucket.identity.key.rawValue)",
-                    title: appBucket.identity.displayName,
-                    systemImageName: "app",
-                    iconFilePath: appBucket.identity.iconFilePath,
-                    count: appBucket.packetCount,
-                    kind: .app,
-                    selection: .fileApp(bucket.file.id, appBucket.identity.key),
-                    children: makeDomainItems(
-                        domainBuckets: appBucket.orderedDomainBuckets,
-                        ipAddressBuckets: appBucket.orderedIPAddressBuckets,
-                        idPrefix: "file:\(bucket.file.id.rawValue):app:\(appBucket.identity.key.rawValue)",
-                        domainSelection: { .fileAppDomain(bucket.file.id, appBucket.identity.key, $0) },
-                        ipAddressSelection: { .fileAppIPAddress(bucket.file.id, appBucket.identity.key, $0) }
-                    )
-                )
-            }
-            var children: [PacketSourceListItem] = []
-            if !appChildren.isEmpty {
-                children.append(PacketSourceListItem(
-                    id: "file:\(bucket.file.id.rawValue):apps",
-                    title: "Apps",
-                    systemImageName: "folder.fill",
-                    iconFilePath: nil,
-                    count: appChildren.reduce(0) { $0 + ($1.count ?? 0) },
-                    kind: .folder,
-                    selection: .fileApps(bucket.file.id),
-                    children: appChildren
-                ))
-            }
-            children.append(PacketSourceListItem(
-                id: "file:\(bucket.file.id.rawValue):domains",
-                title: "Domains",
-                systemImageName: "globe",
-                iconFilePath: nil,
-                count: bucket.orderedDomainBuckets.reduce(0) { $0 + $1.packetCount },
-                kind: .folder,
-                selection: .fileDomains(bucket.file.id),
-                children: makeDomainItems(
-                    domainBuckets: bucket.orderedDomainBuckets,
-                    ipAddressBuckets: bucket.orderedIPAddressBuckets,
-                    idPrefix: "file:\(bucket.file.id.rawValue)",
-                    domainSelection: { .fileDomain(bucket.file.id, $0) },
-                    ipAddressSelection: { .fileIPAddress(bucket.file.id, $0) }
-                )
-            ))
-
+            let fileID = bucket.file.id
             return PacketSourceListItem(
-                id: "file:\(bucket.file.id.rawValue)",
+                id: "file:\(fileID.rawValue)",
                 title: bucket.file.displayName,
                 systemImageName: "doc",
                 iconFilePath: nil,
                 count: bucket.packetCount,
                 kind: .folder,
-                selection: .file(bucket.file.id),
-                children: children
+                selection: .file(fileID),
+                children: makeScopedChildren(
+                    traffic: bucket.traffic,
+                    idPrefix: "file:\(fileID.rawValue)",
+                    selections: ScopedSelections(
+                        apps: .fileApps(fileID),
+                        app: { .fileApp(fileID, $0) },
+                        appDomain: { .fileAppDomain(fileID, $0, $1) },
+                        appIPAddress: { .fileAppIPAddress(fileID, $0, $1) },
+                        domains: .fileDomains(fileID),
+                        domain: { .fileDomain(fileID, $0) },
+                        ipAddress: { .fileIPAddress(fileID, $0) }
+                    )
+                )
             )
         }
 
@@ -1389,6 +1554,29 @@ enum PacketSourceListTreeBuilder {
                         children: []
                     ),
                 ]
+            ),
+            // The Device page guides connecting an iPhone or iPad over USB and captures its traffic.
+            PacketSourceListItem(
+                id: devicesGroupID,
+                title: "Devices",
+                systemImageName: nil,
+                iconFilePath: nil,
+                count: nil,
+                kind: .group,
+                selection: nil,
+                children: [
+                    PacketSourceListItem(
+                        id: deviceItemID,
+                        title: "Device",
+                        systemImageName: "iphone",
+                        iconFilePath: nil,
+                        count: nil,
+                        kind: .favorite,
+                        selection: nil,
+                        workspaceMode: .device,
+                        children: []
+                    ),
+                ] + makeDeviceItems(devices)
             ),
             PacketSourceListItem(
                 id: favoritesGroupID,
@@ -1469,6 +1657,110 @@ enum PacketSourceListTreeBuilder {
         ))
 
         return roots
+    }
+
+    /// The selections a file's or device's Apps and Domains rows narrow to.
+    private struct ScopedSelections {
+        let apps: PacketSourceListSelection
+        let app: (PacketSourceClientKey) -> PacketSourceListSelection
+        let appDomain: (PacketSourceClientKey, PacketSourceDomainKey) -> PacketSourceListSelection
+        let appIPAddress: (PacketSourceClientKey, PacketSourceIPAddressKey) -> PacketSourceListSelection
+        let domains: PacketSourceListSelection
+        let domain: (PacketSourceDomainKey) -> PacketSourceListSelection
+        let ipAddress: (PacketSourceIPAddressKey) -> PacketSourceListSelection
+    }
+
+    // Apps (when there are any) and Domains under one file or device, each row scoped to it.
+    private static func makeScopedChildren(
+        traffic: ScopedTrafficBucket,
+        idPrefix: String,
+        selections: ScopedSelections
+    ) -> [PacketSourceListItem] {
+        let appChildren = traffic.orderedAppBuckets.map { appBucket in
+            let appKey = appBucket.identity.key
+            return PacketSourceListItem(
+                id: "\(idPrefix):app:\(appKey.rawValue)",
+                title: appBucket.identity.displayName,
+                systemImageName: "app",
+                iconFilePath: appBucket.identity.iconFilePath,
+                count: appBucket.packetCount,
+                kind: .app,
+                selection: selections.app(appKey),
+                children: makeDomainItems(
+                    domainBuckets: appBucket.orderedDomainBuckets,
+                    ipAddressBuckets: appBucket.orderedIPAddressBuckets,
+                    idPrefix: "\(idPrefix):app:\(appKey.rawValue)",
+                    domainSelection: { selections.appDomain(appKey, $0) },
+                    ipAddressSelection: { selections.appIPAddress(appKey, $0) }
+                )
+            )
+        }
+        var children: [PacketSourceListItem] = []
+        if !appChildren.isEmpty {
+            children.append(PacketSourceListItem(
+                id: "\(idPrefix):apps",
+                title: "Apps",
+                systemImageName: "folder.fill",
+                iconFilePath: nil,
+                count: appChildren.reduce(0) { $0 + ($1.count ?? 0) },
+                kind: .folder,
+                selection: selections.apps,
+                children: appChildren
+            ))
+        }
+        children.append(PacketSourceListItem(
+            id: "\(idPrefix):domains",
+            title: "Domains",
+            systemImageName: "globe",
+            iconFilePath: nil,
+            count: traffic.orderedDomainBuckets.reduce(0) { $0 + $1.packetCount },
+            kind: .folder,
+            selection: selections.domains,
+            children: makeDomainItems(
+                domainBuckets: traffic.orderedDomainBuckets,
+                ipAddressBuckets: traffic.orderedIPAddressBuckets,
+                idPrefix: idPrefix,
+                domainSelection: selections.domain,
+                ipAddressSelection: selections.ipAddress
+            )
+        ))
+        return children
+    }
+
+    // A device with captured traffic narrows packets to it; one only plugged in opens its Device page.
+    private static func makeDeviceItems(_ devices: [DeviceRow]) -> [PacketSourceListItem] {
+        devices.map { device in
+            let idPrefix = "device:\(device.id)"
+            let systemImageName = device.kind.systemImageName
+            guard let interfaceID = device.interfaceID, let traffic = device.traffic, traffic.packetCount > 0 else {
+                return PacketSourceListItem(
+                    id: idPrefix, title: device.name, systemImageName: systemImageName, iconFilePath: nil, count: nil,
+                    kind: .favorite, selection: nil, workspaceMode: .device, deviceID: device.id, children: []
+                )
+            }
+            return PacketSourceListItem(
+                id: idPrefix,
+                title: device.name,
+                systemImageName: systemImageName,
+                iconFilePath: nil,
+                count: traffic.packetCount,
+                kind: .folder,
+                selection: .device(interfaceID, .allPackets),
+                children: makeScopedChildren(
+                    traffic: traffic,
+                    idPrefix: idPrefix,
+                    selections: ScopedSelections(
+                        apps: .device(interfaceID, .apps),
+                        app: { .device(interfaceID, .app($0)) },
+                        appDomain: { .device(interfaceID, .appDomain($0, $1)) },
+                        appIPAddress: { .device(interfaceID, .appIPAddress($0, $1)) },
+                        domains: .device(interfaceID, .domains),
+                        domain: { .device(interfaceID, .domain($0)) },
+                        ipAddress: { .device(interfaceID, .ipAddress($0)) }
+                    )
+                )
+            )
+        }
     }
 
     private static func makeDomainItems(

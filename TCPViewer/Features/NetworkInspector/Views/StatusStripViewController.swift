@@ -29,7 +29,7 @@ final class StatusStripViewModel {
         canCancelLoad = snapshot.base.loadState.canCancel
         canClear = snapshot.visiblePacketCount > 0 && !canCancelLoad
         isStructuredFilterVisible = snapshot.isStructuredFilterVisible
-        showsFilterButton = snapshot.workspaceMode != .overview
+        showsFilterButton = !snapshot.workspaceMode.replacesPacketWorkspace
     }
 
     // Format the lightweight process and captured-traffic metrics for the strip.

@@ -188,6 +188,11 @@ struct TCPViewSessionSourceListSelectionRecord: Codable, Equatable {
     let kind: String
     let values: [String]
 
+    private init(kind: String, values: [String]) {
+        self.kind = kind
+        self.values = values
+    }
+
     init(selection: PacketSourceListSelection) {
         switch selection {
         case .allPackets:
@@ -234,6 +239,9 @@ struct TCPViewSessionSourceListSelectionRecord: Codable, Equatable {
             kind = "domain"; values = [domain.rawValue, String(domain.isMissingDomain)]
         case .ipAddress(let ipAddress):
             kind = "ipAddress"; values = [ipAddress.rawValue]
+        case .device(let interfaceID, let scoped):
+            let record = TCPViewSessionSourceListSelectionRecord(selection: scoped)
+            kind = "device"; values = [interfaceID, record.kind] + record.values
         }
     }
 
@@ -299,6 +307,11 @@ struct TCPViewSessionSourceListSelectionRecord: Codable, Equatable {
         case "ipAddress":
             guard let ipAddress = ipAddressKey(0) else { return nil }
             return .ipAddress(ipAddress)
+        case "device":
+            guard let interfaceID = value(0), let scopedKind = value(1), scopedKind != "device",
+                  let scoped = TCPViewSessionSourceListSelectionRecord(kind: scopedKind, values: Array(values.dropFirst(2))).selection()
+            else { return nil }
+            return .device(interfaceID, scoped)
         default:
             return nil
         }

@@ -27,6 +27,7 @@ fileprivate struct NativeLivePacketDiskEntry {
     let interfaceDescription: String?
     let packetFlags: UInt32?
     let isClassicPCAP: Bool
+    let remoteCapture: NativeRemoteCaptureMetadata?
     var streamIdentifier: FollowStreamID?
     var previousSameStreamEntryIndex: Int?
 }
@@ -80,7 +81,8 @@ final class NativeLivePacketDiskSnapshot: @unchecked Sendable {
                 pcapNGTimestampRawValue: entry.pcapNGTimestampRawValue,
                 interfaceDescription: entry.interfaceDescription,
                 packetFlags: entry.packetFlags,
-                isClassicPCAP: entry.isClassicPCAP
+                isClassicPCAP: entry.isClassicPCAP,
+                remoteCapture: entry.remoteCapture
             ))
         }
         return records
@@ -178,6 +180,7 @@ final class NativeLivePacketDiskStore {
             interfaceDescription: record.interfaceDescription,
             packetFlags: record.packetFlags,
             isClassicPCAP: record.isClassicPCAP,
+            remoteCapture: record.remoteCapture,
             streamIdentifier: nil,
             previousSameStreamEntryIndex: nil
         )
@@ -384,7 +387,8 @@ final class NativeLivePacketDiskStore {
                 pcapNGTimestampRawValue: entry.pcapNGTimestampRawValue,
                 interfaceDescription: entry.interfaceDescription,
                 packetFlags: entry.packetFlags,
-                isClassicPCAP: entry.isClassicPCAP
+                isClassicPCAP: entry.isClassicPCAP,
+                remoteCapture: entry.remoteCapture
             )
         } catch let error as NSError where error.domain == TCPViewerNativeErrorDomain {
             throw error

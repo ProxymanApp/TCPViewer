@@ -196,6 +196,7 @@ final class PacketTableColumnService {
         .builtIn(.destinationPort, title: "Destination Port", defaultWidth: 118, minimumWidth: 92, isDefaultVisible: false),
         .builtIn(.protocol, title: "Protocol", defaultWidth: 96, minimumWidth: 82, cellKind: .protocol),
         .builtIn(.client, title: "Client", defaultWidth: 140, minimumWidth: 60, cellKind: .client),
+        .builtIn(.device, title: "Device", defaultWidth: 130, minimumWidth: 70, isDefaultVisible: false),
         .builtIn(.domain, title: "Domain", defaultWidth: 150, minimumWidth: 60),
         .builtIn(.streamID, title: "Stream ID", defaultWidth: 96, minimumWidth: 76, isDefaultVisible: false),
         .builtIn(.direction, title: "Direction", defaultWidth: 90, minimumWidth: 76, isDefaultVisible: false),

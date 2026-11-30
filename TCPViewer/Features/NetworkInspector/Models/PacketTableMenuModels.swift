@@ -17,6 +17,8 @@ enum PacketTableColumnRole: String, Equatable, Sendable {
     case destinationPort
     case domain
     case client
+    /// Where the packet was captured: this Mac, or a USB iPhone or iPad.
+    case device
     case `protocol`
     case streamID
     case direction
