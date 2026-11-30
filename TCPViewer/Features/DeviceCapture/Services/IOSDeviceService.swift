@@ -30,7 +30,7 @@ struct IOSDeviceToolEnvironment {
     var usbDeviceSerials: () throws -> [String]
     /// devicectl's path, or nil without Xcode. Never xcrun: without developer tools it pops up an install prompt.
     var devicectlPath: () -> String?
-    var runTool: (_ executable: String, _ arguments: [String]) -> IOSDeviceToolOutput
+    var runTool: (_ executable: String, _ arguments: [String]) -> DeviceToolOutput
     var isExecutable: (_ path: String) -> Bool
     var interfaceExists: (_ name: String) -> Bool
     /// The rvi interfaces on this Mac now, whichever device they belong to.
@@ -39,17 +39,11 @@ struct IOSDeviceToolEnvironment {
     static let live = IOSDeviceToolEnvironment(
         usbDeviceSerials: { try USBMuxClient.usbDeviceSerials() },
         devicectlPath: { IOSDeviceService.locateDevicectl() },
-        runTool: { IOSDeviceToolRunner.run($0, arguments: $1) },
+        runTool: { DeviceToolRunner.run($0, arguments: $1) },
         isExecutable: { FileManager.default.isExecutableFile(atPath: $0) },
         interfaceExists: { if_nametoindex($0) != 0 },
         remoteInterfaceNames: { IOSDeviceService.currentRemoteInterfaceNames() }
     )
-}
-
-struct IOSDeviceToolOutput: Equatable {
-    var status: Int32
-    var standardOutput: Data
-    var standardError: String
 }
 
 final class IOSDeviceService: IOSDeviceServicing {
@@ -272,7 +266,7 @@ enum IOSDeviceCatalog {
     }
 
     /// devicectl's own words for why it failed, or its exit status.
-    static func failureMessage(_ output: IOSDeviceToolOutput) -> String {
+    static func failureMessage(_ output: DeviceToolOutput) -> String {
         let firstLine = output.standardError.split(whereSeparator: \.isNewline).first.map(String.init)?
             .trimmingCharacters(in: .whitespaces)
         if let firstLine, !firstLine.isEmpty { return firstLine }
@@ -314,15 +308,10 @@ enum USBMuxClient {
 
     // Blocking, about a millisecond; a 2 s socket timeout bounds a wedged daemon.
     static func usbDeviceSerials() throws -> [String] {
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { throw IOSDeviceServiceError(message: "Couldn't open a socket to usbmuxd.") }
+        guard let descriptor = LocalSocket.make(family: AF_UNIX) else {
+            throw IOSDeviceServiceError(message: "Couldn't open a socket to usbmuxd.")
+        }
         defer { Darwin.close(descriptor) }
-
-        var timeout = timeval(tv_sec: 2, tv_usec: 0)
-        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        var noSigPipe: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -349,69 +338,13 @@ enum USBMuxClient {
             withUnsafeBytes(of: field.littleEndian) { message.append(contentsOf: $0) }
         }
         message.append(body)
-        try write(message, to: descriptor)
+        try LocalSocket.write(message, to: descriptor)
 
-        let header = try read(count: headerLength, from: descriptor)
+        let header = try LocalSocket.read(count: headerLength, from: descriptor)
         let length = Int(header.prefix(4).enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) })
         guard length >= headerLength, length <= maximumReplyLength else {
             throw IOSDeviceServiceError(message: "usbmuxd sent an unexpected reply.")
         }
-        return IOSDeviceCatalog.usbSerials(fromListDevicesPlist: try read(count: length - headerLength, from: descriptor))
-    }
-
-    private static func write(_ data: Data, to descriptor: Int32) throws {
-        var sent = 0
-        while sent < data.count {
-            let count = data.withUnsafeBytes { Darwin.send(descriptor, $0.baseAddress!.advanced(by: sent), data.count - sent, 0) }
-            guard count > 0 else { throw IOSDeviceServiceError(message: "Couldn't ask usbmuxd for devices.") }
-            sent += count
-        }
-    }
-
-    private static func read(count: Int, from descriptor: Int32) throws -> Data {
-        var data = Data(count: count)
-        var received = 0
-        while received < count {
-            let chunk = data.withUnsafeMutableBytes { Darwin.recv(descriptor, $0.baseAddress!.advanced(by: received), count - received, 0) }
-            guard chunk > 0 else { throw IOSDeviceServiceError(message: "usbmuxd closed the connection.") }
-            received += chunk
-        }
-        return data
-    }
-}
-
-/// Runs a developer tool and collects its output; stderr drains on its own queue so neither pipe can fill up.
-enum IOSDeviceToolRunner {
-    private static let stderrQueue = DispatchQueue(label: "com.proxyman.tcpviewer.IOSDeviceToolRunner.stderr")
-
-    static func run(_ executable: String, arguments: [String]) -> IOSDeviceToolOutput {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let output = Pipe()
-        let error = Pipe()
-        process.standardOutput = output
-        process.standardError = error
-        process.standardInput = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            return IOSDeviceToolOutput(status: -1, standardOutput: Data(), standardError: error.localizedDescription)
-        }
-
-        var errorData = Data()
-        let errorDone = DispatchSemaphore(value: 0)
-        stderrQueue.async {
-            errorData = error.fileHandleForReading.readDataToEndOfFile()
-            errorDone.signal()
-        }
-        let outputData = output.fileHandleForReading.readDataToEndOfFile()
-        errorDone.wait()
-        process.waitUntilExit()
-        return IOSDeviceToolOutput(
-            status: process.terminationStatus,
-            standardOutput: outputData,
-            standardError: String(decoding: errorData, as: UTF8.self)
-        )
+        return IOSDeviceCatalog.usbSerials(fromListDevicesPlist: try LocalSocket.read(count: length - headerLength, from: descriptor))
     }
 }

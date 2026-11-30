@@ -24,11 +24,11 @@ protocol SidebarViewControllerDelegate: AnyObject {
     func sidebarViewController(_ controller: SidebarViewController, didRequestDelete action: PacketSourceListDeletionAction)
     func sidebarViewController(_ controller: SidebarViewController, didRequestExport selection: PacketSourceListSelection, format: CaptureFileFormat)
     /// A USB device's row without captured traffic: show that device's Device page.
-    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice udid: String)
+    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice deviceID: String)
 }
 
 extension SidebarViewControllerDelegate {
-    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice udid: String) {
+    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice deviceID: String) {
         sidebarViewController(controller, didSelectWorkspaceMode: .device)
     }
 }
@@ -1026,8 +1026,8 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
             return
         }
 
-        if let udid = item.sourceItem.deviceUDID {
-            delegate?.sidebarViewController(self, didSelectDevice: udid)
+        if let deviceID = item.sourceItem.deviceID {
+            delegate?.sidebarViewController(self, didSelectDevice: deviceID)
         } else if let workspaceMode = item.sourceItem.workspaceMode {
             delegate?.sidebarViewController(self, didSelectWorkspaceMode: workspaceMode)
         } else {

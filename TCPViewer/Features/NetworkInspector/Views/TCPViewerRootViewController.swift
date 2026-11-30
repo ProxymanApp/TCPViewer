@@ -1591,8 +1591,8 @@ extension TCPViewerRootViewController: SidebarViewControllerDelegate {
     }
 
     // A plugged-in device's row opens the Device page on that device.
-    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice udid: String) {
-        deviceCaptureViewController.selectDevice(udid: udid)
+    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice deviceID: String) {
+        deviceCaptureViewController.selectDevice(id: deviceID)
         viewModel.selectWorkspaceMode(.device)
     }
 
@@ -1653,24 +1653,36 @@ extension TCPViewerRootViewController: SidebarViewControllerDelegate {
 
 extension TCPViewerRootViewController: CaptureOverviewViewControllerDelegate, DeviceCaptureViewControllerDelegate {
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestCaptureOn interfaceName: String, for device: IOSDevice) {
-        let source = PacketSourceDevice(udid: device.udid, name: device.name, isIPad: device.isIPad)
+        let source = PacketSourceDevice(device)
         viewModel.captureDevice(interfaceName: interfaceName, device: source) { [weak self, weak controller] error in
-            guard let error else {
-                controller?.captureDidStart()
-                // The device's packets are what the user came for; its Device page keeps the capture controls.
-                self?.viewModel.showDevicePackets(udid: device.udid)
-                return
-            }
-            controller?.captureDidFail(message: error.message)
+            self?.finishDeviceCapture(source, error: error, controller: controller)
         }
+    }
+
+    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestCaptureOf stream: FileHandle,
+                                     interfaceID: String, for device: AndroidDevice) {
+        let source = PacketSourceDevice(device)
+        viewModel.captureDevice(interfaceName: interfaceID, device: source, packetStream: stream) { [weak self, weak controller] error in
+            self?.finishDeviceCapture(source, error: error, controller: controller)
+        }
+    }
+
+    // The device's packets are what the user came for; its Device page keeps the capture controls.
+    private func finishDeviceCapture(_ device: PacketSourceDevice, error: TCPViewerCoreError?, controller: DeviceCaptureViewController?) {
+        guard let error else {
+            controller?.captureDidStart(for: device)
+            viewModel.showDevicePackets(device)
+            return
+        }
+        controller?.captureDidFail(for: device, message: error.message)
     }
 
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestStopCaptureOn interfaceName: String) {
         viewModel.stopDeviceCapture(interfaceName: interfaceName)
     }
 
-    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestPacketsFor device: IOSDevice) {
-        viewModel.showDevicePackets(udid: device.udid)
+    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestPacketsFor device: PacketSourceDevice) {
+        viewModel.showDevicePackets(device)
     }
 
     func captureOverviewViewControllerDidRequestPackets(_ controller: CaptureOverviewViewController) {

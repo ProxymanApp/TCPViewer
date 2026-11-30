@@ -170,6 +170,10 @@ public protocol LiveCaptureSessionProviding: StreamFollowing, DisplayFilterEvalu
     /// Captures another interface (a USB iPhone's rviN) into this running session, next to its own. Its packets
     /// carry `identifier` as their interface ID, so a reused interface name can't mix two devices' packets.
     func attachInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping TCPViewerVoidCompletion)
+    /// Captures another program's pcap output as if it were an interface, such as an Android device's
+    /// `tcpdump -w -` through adb. The session owns `fileHandle` from here on and closes it, even on failure;
+    /// the stream ending detaches it, and `detachInterface` stops it early.
+    func attachPacketStream(_ interfaceID: String, fileHandle: FileHandle, completion: @escaping TCPViewerVoidCompletion)
     /// Stops capturing an attached interface; the session keeps running.
     func detachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion)
     #if DEBUG
@@ -179,6 +183,11 @@ public protocol LiveCaptureSessionProviding: StreamFollowing, DisplayFilterEvalu
 
 public extension LiveCaptureSessionProviding {
     func attachInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping TCPViewerVoidCompletion) {
+        completion(.failure(TCPViewerCoreError(code: .liveSessionControlFailed, message: "This capture can't add \(interfaceID).")))
+    }
+
+    func attachPacketStream(_ interfaceID: String, fileHandle: FileHandle, completion: @escaping TCPViewerVoidCompletion) {
+        try? fileHandle.close()
         completion(.failure(TCPViewerCoreError(code: .liveSessionControlFailed, message: "This capture can't add \(interfaceID).")))
     }
 

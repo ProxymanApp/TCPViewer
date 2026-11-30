@@ -12,8 +12,9 @@ import Testing
 
 /// Each USB device gets its own row under Devices, with its Apps and Domains; All keeps every device and this Mac.
 struct DeviceSidebarTests {
-    private static let phone = PacketSourceDevice(udid: "UDID-PHONE", name: "Ironman", isIPad: false)
-    private static let tablet = PacketSourceDevice(udid: "UDID-PAD", name: "Studio iPad", isIPad: true)
+    private static let phone = PacketSourceDevice(id: "UDID-PHONE", name: "Ironman", kind: .iPhone)
+    private static let tablet = PacketSourceDevice(id: "UDID-PAD", name: "Studio iPad", kind: .iPad)
+    private static let pixel = PacketSourceDevice(id: "emulator-5554", name: "Pixel 10 Pro 2", kind: .android)
 
     @Test func pluggedInDeviceShowsByNameBeforeAnyTraffic() throws {
         let service = PacketSourceListService()
@@ -22,7 +23,7 @@ struct DeviceSidebarTests {
         let devices = try #require(service.snapshot(for: .empty).roots.first { $0.id == PacketSourceListTreeBuilder.devicesGroupID })
         #expect(devices.children.map(\.title) == ["Device", "Ironman"])
         let row = devices.children[1]
-        #expect(row.deviceUDID == Self.phone.udid)
+        #expect(row.deviceID == Self.phone.id)
         #expect(row.workspaceMode == .device)
         #expect(row.systemImageName == "iphone")
         #expect(row.children.isEmpty)
@@ -103,7 +104,7 @@ struct DeviceSidebarTests {
     // rvictl reuses rvi0 for the next device, so packets are keyed per device, still recognised as device traffic.
     @Test func captureIdentifiersAreOnePerDevice() {
         #expect(Self.phone.captureIdentifier != Self.tablet.captureIdentifier)
-        #expect(Self.phone.captureIdentifier == PacketSourceDevice.captureIdentifier(udid: Self.phone.udid))
+        #expect(Self.phone.captureIdentifier == PacketSourceDevice.captureIdentifier(udid: Self.phone.id))
         let packet = packet(1, interface: Self.phone.captureIdentifier, app: "Zalo", domain: nil)
         #expect(PacketSourceListClassifier.deviceInterfaceID(for: packet) == Self.phone.captureIdentifier)
     }
@@ -130,6 +131,38 @@ struct DeviceSidebarTests {
         viewModel.close()
     }
 
+    // An Android device's adb stream groups its traffic like an iPhone's rvi interface, next to it.
+    @Test func androidDeviceGetsItsOwnRowAndDeviceColumn() throws {
+        let service = PacketSourceListService()
+        service.updatePluggedDevices([Self.phone, Self.pixel])
+        #expect(Self.pixel.captureIdentifier == "adb:emulator-5554")
+        service.rememberDevice(Self.pixel, interfaceID: Self.pixel.captureIdentifier)
+        var state = PacketIngestState.empty
+        state.append([
+            packet(1, interface: "adb:emulator-5554", app: nil, domain: "android.googleapis.com"),
+            packet(2, interface: "en0", app: "Safari", domain: "apple.com"),
+        ], source: .live)
+
+        let devices = try #require(service.snapshot(for: state).roots.first { $0.id == PacketSourceListTreeBuilder.devicesGroupID })
+        let pixelRow = try #require(devices.children.first { $0.title == "Pixel 10 Pro 2" })
+        #expect(pixelRow.systemImageName == "smartphone")
+        #expect(pixelRow.count == 1)
+        #expect(pixelRow.selection == .device("adb:emulator-5554", .allPackets))
+        #expect(pixelRow.children.last?.children.map(\.title) == ["android.googleapis.com"])
+
+        let row = PacketTableRow(packet: packet(1, interface: "adb:emulator-5554", app: nil, domain: nil))
+        #expect(row.deviceInterfaceID == "adb:emulator-5554")
+        #expect(row.text(for: .device) == "Android (emulator-5554)")
+    }
+
+    @Test func onlyDeviceInterfacesCountAsDevices() {
+        #expect(DeviceCaptureInterface.isDevice("rvi0"))
+        #expect(DeviceCaptureInterface.isDevice(Self.phone.captureIdentifier))
+        #expect(DeviceCaptureInterface.isDevice("adb:R58M123ABC"))
+        #expect(!DeviceCaptureInterface.isDevice("en0"))
+        #expect(!DeviceCaptureInterface.isDevice("bridge100"))
+    }
+
     @Test func sessionFilesKeepDeviceSelections() {
         let domain = PacketSourceDomainKey(rawValue: "log.api.zaloapp.com", isMissingDomain: false)
         for selection: PacketSourceListSelection in [.device("rvi0", .allPackets), .device("rvi1", .appDomain(PacketSourceClientKey(rawValue: "name:Zalo"), domain))] {
@@ -137,7 +170,7 @@ struct DeviceSidebarTests {
         }
     }
 
-    private func packet(_ number: UInt64, interface: String, app: String, domain: String?) -> PacketSummary {
+    private func packet(_ number: UInt64, interface: String, app: String?, domain: String?) -> PacketSummary {
         PacketSummary(
             packetNumber: number,
             timestamp: Date(timeIntervalSince1970: TimeInterval(number)),
@@ -155,7 +188,7 @@ struct DeviceSidebarTests {
             decodeStatus: PacketDecodeStatus(kind: .complete),
             captureMetadata: PacketCaptureMetadata(linkType: .ethernet, isTruncated: false),
             sniDomainName: domain,
-            client: PacketClient(pid: 10, name: app, displayName: app)
+            client: app.map { PacketClient(pid: 10, name: $0, displayName: $0) }
         )
     }
 }

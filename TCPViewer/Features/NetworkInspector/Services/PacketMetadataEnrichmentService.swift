@@ -954,9 +954,9 @@ extension PacketSummary {
 }
 
 private extension PacketSummary {
-    /// Captured from an iPhone or iPad over USB (`rvictl`'s rviN interface), not from this Mac.
+    /// Captured from a plugged-in device (an iPhone's rviN, an Android device's adb stream), not from this Mac.
     var tcpviewerIsRemoteDeviceCapture: Bool {
-        interfaceID?.hasPrefix("rvi") == true
+        interfaceID.map(DeviceCaptureInterface.isDevice) == true
     }
 
     var tcpviewerUsesTCP: Bool {

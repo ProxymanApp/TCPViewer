@@ -57,8 +57,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         // Wireshark must know the TLS key log before the first capture is dissected.
         TLSDecryptionStore.shared.start()
-        // The sidebar lists USB iPhones and iPads as soon as they're plugged in.
+        // The sidebar lists USB iPhones, iPads and Android devices as soon as they're plugged in.
         IOSDeviceMonitor.shared.start()
+        AndroidDeviceMonitor.shared.start()
         cliCoordinator.start()
         sentryService.start()
         appConfiguration.applyAppearance()
