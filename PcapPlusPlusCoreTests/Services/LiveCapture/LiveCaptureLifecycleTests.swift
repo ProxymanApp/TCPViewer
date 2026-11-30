@@ -141,6 +141,46 @@ struct LiveCaptureLifecycleTests {
         #expect(backend.closeCount == 1)
     }
 
+    @Test func pktapCaptureStoresDeviceFrameAndReportsDeviceProcess() throws {
+        let frame = makeUDPPacketRecord().rawBytes
+        let packet = PKTAPTestHeader.make(innerLinkType: Libpcap.dltEthernet, interfaceName: "en0", flags: PKTAPHeader.directionOutFlag,
+                                          processID: 4242, processName: "Safari") + frame
+        let header = pcap_pkthdr(ts: timeval(tv_sec: 1, tv_usec: 0), caplen: UInt32(packet.count), len: UInt32(packet.count))
+        let backend = TestLiveCaptureBackend(queuedReads: [.packet(header: header, bytes: packet)], linkType: Libpcap.dltPKTAP)
+        let session = PCPPNativeLiveSession(
+            interfaceIdentifier: "rvi0",
+            options: makeOptions(),
+            captureBackend: backend,
+            dissectionSessionFactory: { throw NativeNSError(.unavailableFeature, "synthetic Wireshark failure") }
+        )
+        let lock = NSLock()
+        var delivered: [PCPPNativePacketSummaryDescriptor] = []
+        let packetDelivered = DispatchSemaphore(value: 0)
+        session.packetHandler = { batch in
+            lock.lock()
+            delivered.append(contentsOf: batch)
+            lock.unlock()
+            packetDelivered.signal()
+        }
+
+        try session.start()
+        #expect(packetDelivered.wait(timeout: .now() + 2) == .success)
+        let inspection = try session.inspectPacket(withIdentifier: 1)
+        try session.stop()
+
+        // The stored packet is the device's Ethernet frame; the PKTAP header only survives as metadata.
+        #expect(inspection.rawBytes == frame)
+        let descriptor = try #require(lock.withLock { delivered.first })
+        #expect(descriptor.capturedLength == frame.count)
+        #expect(descriptor.originalLength == frame.count)
+        let summary = NativeBridgeMapper.packetSummary(descriptor, source: .live)
+        #expect(summary.captureMetadata.linkType == .ethernet)
+        #expect(summary.client?.name == "Safari")
+        #expect(summary.client?.pid == 4242)
+        #expect(summary.direction == .outbound)
+        #expect(summary.interfaceID == "rvi0")
+    }
+
     @Test func shutdownFromCaptureCallbackDoesNotJoinItsOwnQueue() throws {
         let packet = Data([0, 1, 2, 3])
         let header = pcap_pkthdr(
@@ -568,10 +608,12 @@ private final class TestLiveCaptureBackend: PCPPNativeLiveCaptureBackend {
     private var mutableOpenCount = 0
     private var mutableBreakCount = 0
     private var mutableCloseCount = 0
+    private let linkType: Int32
 
-    init(openFailuresRemaining: Int = 0, queuedReads: [LibpcapPacketReadResult] = []) {
+    init(openFailuresRemaining: Int = 0, queuedReads: [LibpcapPacketReadResult] = [], linkType: Int32 = Libpcap.dltEthernet) {
         self.openFailuresRemaining = openFailuresRemaining
         self.queuedReads = queuedReads
+        self.linkType = linkType
     }
 
     var openCount: Int { condition.withLock { mutableOpenCount } }
@@ -611,7 +653,7 @@ private final class TestLiveCaptureBackend: PCPPNativeLiveCaptureBackend {
     }
 
     func dataLink(for handle: OpaquePointer) -> Int32 {
-        Libpcap.dltEthernet
+        linkType
     }
 
     func breakLoop(_ handle: OpaquePointer) {

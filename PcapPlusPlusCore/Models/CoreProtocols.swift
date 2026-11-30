@@ -167,9 +167,23 @@ public protocol LiveCaptureSessionProviding: StreamFollowing, DisplayFilterEvalu
         completion: @escaping TCPViewerVoidCompletion
     )
     func healthSnapshot(completion: @escaping (CaptureHealthSnapshot) -> Void)
+    /// Captures another interface (a USB iPhone's rviN) into this running session, next to its own.
+    func attachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion)
+    /// Stops capturing an attached interface; the session keeps running.
+    func detachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion)
     #if DEBUG
     func debugMemorySnapshot() -> LiveCaptureSessionDebugSnapshot
     #endif
+}
+
+public extension LiveCaptureSessionProviding {
+    func attachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
+        completion(.failure(TCPViewerCoreError(code: .liveSessionControlFailed, message: "This capture can't add \(interfaceID).")))
+    }
+
+    func detachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
+        completion(.success(()))
+    }
 }
 
 #if DEBUG

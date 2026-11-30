@@ -162,6 +162,8 @@ public struct CaptureHealthSnapshot: Sendable, Codable, Hashable {
     public let packetsObserved: UInt64
     public let lastUpdated: Date?
     public let statusMessage: String?
+    /// Interfaces captured alongside the session's own, such as a USB iPhone's rvi0.
+    public let attachedInterfaceIDs: [String]
 
     public init(
         packetsReceived: UInt64,
@@ -169,7 +171,8 @@ public struct CaptureHealthSnapshot: Sendable, Codable, Hashable {
         packetsDroppedByInterface: UInt64,
         packetsObserved: UInt64,
         lastUpdated: Date? = nil,
-        statusMessage: String? = nil
+        statusMessage: String? = nil,
+        attachedInterfaceIDs: [String] = []
     ) {
         self.packetsReceived = packetsReceived
         self.packetsDropped = packetsDropped
@@ -177,6 +180,24 @@ public struct CaptureHealthSnapshot: Sendable, Codable, Hashable {
         self.packetsObserved = packetsObserved
         self.lastUpdated = lastUpdated
         self.statusMessage = statusMessage
+        self.attachedInterfaceIDs = attachedInterfaceIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case packetsReceived, packetsDropped, packetsDroppedByInterface, packetsObserved, lastUpdated, statusMessage
+        case attachedInterfaceIDs
+    }
+
+    // Snapshots saved before attached interfaces existed decode with none.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        packetsReceived = try container.decode(UInt64.self, forKey: .packetsReceived)
+        packetsDropped = try container.decode(UInt64.self, forKey: .packetsDropped)
+        packetsDroppedByInterface = try container.decode(UInt64.self, forKey: .packetsDroppedByInterface)
+        packetsObserved = try container.decode(UInt64.self, forKey: .packetsObserved)
+        lastUpdated = try container.decodeIfPresent(Date.self, forKey: .lastUpdated)
+        statusMessage = try container.decodeIfPresent(String.self, forKey: .statusMessage)
+        attachedInterfaceIDs = try container.decodeIfPresent([String].self, forKey: .attachedInterfaceIDs) ?? []
     }
 
     public static let empty = CaptureHealthSnapshot(

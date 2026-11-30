@@ -726,8 +726,16 @@ private struct LibpcapLiveCaptureBackend: PCPPNativeLiveCaptureBackend {
     }
 }
 
+/// An interface captured alongside the session's own, such as an iPhone's rvi0; its loop runs on `queue`.
+private struct PCPPNativeAttachedCapture {
+    let handle: OpaquePointer
+    let linkLayerType: Int32
+    let queue: DispatchQueue
+}
+
 private struct PCPPNativeLiveSessionState {
     var handle: OpaquePointer?
+    var attachedCaptures: [String: PCPPNativeAttachedCapture] = [:]
     var phase: PCPPNativeLiveSessionPhase = .ready
     var running = false
     var paused = false
@@ -757,6 +765,8 @@ final class PCPPNativeLiveSession {
     private let state: Protected<PCPPNativeLiveSessionState>
     private let captureQueue = DispatchQueue(label: "com.proxyman.tcpviewer.PcapPlusPlusCore.PCPPNativeLiveSession.capture", qos: .userInitiated)
     private let captureQueueKey = DispatchSpecificKey<UInt8>()
+    /// Set on each attached interface's queue to its name, so a callback never joins its own loop.
+    private let attachedQueueKey = DispatchSpecificKey<String>()
 
     var healthSnapshot: PCPPNativeCaptureHealthDescriptor {
         state.read {
@@ -838,6 +848,7 @@ final class PCPPNativeLiveSession {
             dissectionStatus = "Wireshark details are unavailable; capture continues with the Swift dissector."
         }
 
+        let linkLayerType = captureBackend.dataLink(for: openedHandle)
         state.write {
             $0.handle = openedHandle
             $0.dissectionSession = nextDissectionSession
@@ -846,7 +857,7 @@ final class PCPPNativeLiveSession {
             $0.paused = false
             $0.phase = .running
             $0.packetNumber = 1
-            $0.liveLinkLayerType = captureBackend.dataLink(for: openedHandle)
+            $0.liveLinkLayerType = linkLayerType
             $0.packetStore.reset()
             $0.dnsTCPStreamParser.reset()
             $0.packetsReceived = 0
@@ -855,9 +866,51 @@ final class PCPPNativeLiveSession {
             $0.statusMessage = dissectionStatus
         }
         phaseHandler?(.running, "Capture running on \(interfaceIdentifier).")
+        let interfaceName = interfaceIdentifier
         captureQueue.async { [weak self] in
-            self?.captureLoop(handle: openedHandle)
+            self?.captureLoop(handle: openedHandle, interfaceName: interfaceName, linkLayerType: linkLayerType, isAttached: false)
         }
+    }
+
+    /// Captures another interface into this running session, such as a USB iPhone's rvi0 next to Wi-Fi.
+    /// Its packets join the same store and numbering; a failure on it drops only that interface.
+    func attachInterface(_ interfaceName: String) throws {
+        let canAttach = state.read { state in
+            state.running && interfaceName != interfaceIdentifier && state.attachedCaptures[interfaceName] == nil
+        }
+        guard canAttach else {
+            if state.read({ !$0.running }) {
+                throw NativeNSError(.captureStartFailed, "Start a capture before adding \(interfaceName).")
+            }
+            return
+        }
+
+        let handle = try captureBackend.open(interfaceName: interfaceName, options: options)
+        let linkLayerType = captureBackend.dataLink(for: handle)
+        let queue = DispatchQueue(label: "com.proxyman.tcpviewer.PcapPlusPlusCore.PCPPNativeLiveSession.capture.\(interfaceName)", qos: .userInitiated)
+        queue.setSpecific(key: attachedQueueKey, value: interfaceName)
+        let accepted = state.write { state -> Bool in
+            guard state.running, state.attachedCaptures[interfaceName] == nil else { return false }
+            state.attachedCaptures[interfaceName] = PCPPNativeAttachedCapture(handle: handle, linkLayerType: linkLayerType, queue: queue)
+            return true
+        }
+        guard accepted else {
+            captureBackend.close(handle)
+            return
+        }
+        queue.async { [weak self] in
+            self?.captureLoop(handle: handle, interfaceName: interfaceName, linkLayerType: linkLayerType, isAttached: true)
+        }
+        healthHandler?(healthSnapshot)
+    }
+
+    /// Stops capturing an attached interface; the session and its packets carry on.
+    func detachInterface(_ interfaceName: String) {
+        guard let attached = state.write({ $0.attachedCaptures.removeValue(forKey: interfaceName) }) else {
+            return
+        }
+        closeAttachedCaptures([(interfaceName, attached)])
+        healthHandler?(healthSnapshot)
     }
 
     func pause() throws {
@@ -895,6 +948,7 @@ final class PCPPNativeLiveSession {
             captureBackend.breakLoop(handleToStop)
             waitForCaptureLoopIfNeeded()
         }
+        closeAttachedCaptures(takeAttachedCaptures())
         state.write {
             try? $0.dissectionSession?.finishFirstPass()
             $0.dissectionSession = nil
@@ -914,6 +968,7 @@ final class PCPPNativeLiveSession {
             state.paused = false
             return state.handle
         }
+        closeAttachedCaptures(takeAttachedCaptures())
         guard let handle else {
             return
         }
@@ -1200,10 +1255,14 @@ final class PCPPNativeLiveSession {
         )
     }
 
-    private func captureLoop(handle: OpaquePointer) {
+    // One loop per interface: the session's own and each attached one store into the same packet store.
+    private func captureLoop(handle: OpaquePointer, interfaceName: String, linkLayerType: Int32, isAttached: Bool) {
         while true {
-            let shouldContinue = state.read(\.running)
+            let shouldContinue = state.read { state in
+                state.running && (!isAttached || state.attachedCaptures[interfaceName]?.handle == handle)
+            }
             guard shouldContinue else {
+                if isAttached { finishAttachedCapture(interfaceName, handle: handle, message: nil) }
                 break
             }
             if state.read(\.paused) {
@@ -1218,28 +1277,44 @@ final class PCPPNativeLiveSession {
             case .timeout:
                 continue
             case .stopped:
-                if state.read(\.running) {
+                if isAttached {
+                    finishAttachedCapture(interfaceName, handle: handle, message: "\(interfaceName) stopped capturing.")
+                } else if state.read(\.running) {
                     handleCaptureReadFailure("libpcap ended capture unexpectedly.", handle: handle)
                 }
                 return
             case .failure(let message):
-                handleCaptureReadFailure("libpcap stopped reading packets: \(message)", handle: handle)
+                // An attached device that leaves (unplugged, locked) ends its own loop, not the capture.
+                if isAttached {
+                    finishAttachedCapture(interfaceName, handle: handle, message: "\(interfaceName) stopped capturing: \(message)")
+                } else {
+                    handleCaptureReadFailure("libpcap stopped reading packets: \(message)", handle: handle)
+                }
                 return
             }
             let packetTimestamp = Date(timeIntervalSince1970: TimeInterval(next.header.ts.tv_sec) + TimeInterval(next.header.ts.tv_usec) / 1_000_000)
             let captured: (record: NativePacketRecord, analyzed: AnalyzedPacket)
             do {
                 captured = try state.write {
+                    // An iPhone's rvi interface wraps each frame in PKTAP: store the frame, keep the header's facts.
+                    let frame = LiveCaptureFrame.make(
+                        bytes: next.bytes,
+                        originalLength: Int(next.header.len),
+                        linkLayerType: linkLayerType
+                    )
                     let record = NativePacketRecord(
                         identifier: $0.packetNumber,
                         packetNumber: $0.packetNumber,
                         timestamp: packetTimestamp,
-                        rawBytes: next.bytes,
-                        originalLength: Int(next.header.len),
-                        linkLayerType: $0.liveLinkLayerType,
-                        interfaceIdentifier: interfaceIdentifier,
-                        interfaceName: interfaceIdentifier,
-                        packetComment: nil
+                        rawBytes: frame.bytes,
+                        originalLength: frame.originalLength,
+                        linkLayerType: frame.linkLayerType,
+                        interfaceIdentifier: interfaceName,
+                        interfaceName: interfaceName,
+                        packetComment: nil,
+                        interfaceDescription: frame.header?.deviceInterfaceName.map { "iOS device \($0)" },
+                        packetFlags: frame.header?.pcapNGFlags,
+                        remoteCapture: frame.header?.remoteCaptureMetadata
                     )
                     let analyzed = PacketAnalyzer(record: record).analyze()
                     try $0.packetStore.append(record)
@@ -1319,7 +1394,8 @@ final class PCPPNativeLiveSession {
                 return false
             }
             if let statistics {
-                state.packetsReceived = UInt64(statistics.ps_recv)
+                // Attached interfaces count into packetsReceived too; libpcap only knows this handle's share.
+                state.packetsReceived = max(state.packetsReceived, UInt64(statistics.ps_recv))
                 state.packetsDropped = UInt64(statistics.ps_drop)
                 state.packetsDroppedByInterface = UInt64(statistics.ps_ifdrop)
             }
@@ -1329,6 +1405,40 @@ final class PCPPNativeLiveSession {
         if shouldClose {
             captureBackend.close(handle)
         }
+    }
+
+    private func takeAttachedCaptures() -> [(String, PCPPNativeAttachedCapture)] {
+        state.write { state in
+            let attached = state.attachedCaptures.map { ($0.key, $0.value) }
+            state.attachedCaptures = [:]
+            return attached
+        }
+    }
+
+    // Whoever removes an attached capture from the state closes its handle, after its loop has returned.
+    private func closeAttachedCaptures(_ captures: [(String, PCPPNativeAttachedCapture)]) {
+        for (_, capture) in captures {
+            captureBackend.breakLoop(capture.handle)
+        }
+        for (name, capture) in captures {
+            if DispatchQueue.getSpecific(key: attachedQueueKey) != name {
+                capture.queue.sync {}
+            }
+            captureBackend.close(capture.handle)
+        }
+    }
+
+    // An attached loop that ended on its own (read failure, session stopping) closes its handle if it still owns it.
+    private func finishAttachedCapture(_ interfaceName: String, handle: OpaquePointer, message: String?) {
+        let owned = state.write { state -> Bool in
+            guard state.attachedCaptures[interfaceName]?.handle == handle else { return false }
+            state.attachedCaptures[interfaceName] = nil
+            if let message { state.statusMessage = message }
+            return true
+        }
+        guard owned else { return }
+        captureBackend.close(handle)
+        healthHandler?(healthSnapshot)
     }
 
     private func waitForCaptureLoopIfNeeded() {
@@ -1381,7 +1491,8 @@ final class PCPPNativeLiveSession {
             packetsDroppedByInterface: state.packetsDroppedByInterface,
             packetsObserved: state.packetsReceived + state.packetsDropped,
             lastUpdated: Date(),
-            statusMessage: status ?? state.statusMessage
+            statusMessage: status ?? state.statusMessage,
+            attachedInterfaces: state.attachedCaptures.keys.sorted()
         )
     }
 }
@@ -1481,7 +1592,8 @@ private func captureMetadataDescriptor(_ record: NativePacketRecord) -> PCPPNati
         linkType: nativeLinkType(record.linkLayerType),
         truncated: record.rawBytes.count < record.originalLength,
         packetComment: record.packetComment,
-        interfaceName: record.interfaceName
+        interfaceName: record.interfaceName,
+        remoteCapture: record.remoteCapture
     )
 }
 

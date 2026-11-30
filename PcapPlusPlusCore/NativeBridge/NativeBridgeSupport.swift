@@ -248,6 +248,10 @@ enum NativeBridgeMapper {
             return "Bridge"
         }
 
+        if Libpcap.isRemoteVirtualInterface(lowercasedName) {
+            return "iPhone or iPad (USB)"
+        }
+
         if lowercasedName.hasPrefix("utun") {
             return "VPN Tunnel"
         }
@@ -390,6 +394,7 @@ enum NativeBridgeMapper {
             capturedLength: descriptor.capturedLength,
             streamID: descriptor.streamIdentifier?.uint32Value,
             followStreamID: descriptor.followStreamIdentifier,
+            direction: descriptor.captureMetadata.remoteCapture?.direction,
             tcpFlags: descriptor.tcpFlags,
             tcpPayloadLength: descriptor.tcpPayloadLength?.intValue,
             infoSummary: descriptor.infoSummary,
@@ -398,6 +403,7 @@ enum NativeBridgeMapper {
             captureMetadata: packetCaptureMetadata(descriptor.captureMetadata),
             sniDomainName: descriptor.sniDomainName,
             dnsResolutions: descriptor.dnsResolutions,
+            client: descriptor.captureMetadata.remoteCapture?.process,
             textStyle: descriptor.textStyle
         )
     }
@@ -417,7 +423,8 @@ enum NativeBridgeMapper {
             packetsDroppedByInterface: descriptor.packetsDroppedByInterface,
             packetsObserved: descriptor.packetsObserved,
             lastUpdated: descriptor.lastUpdated,
-            statusMessage: descriptor.statusMessage
+            statusMessage: descriptor.statusMessage,
+            attachedInterfaceIDs: descriptor.attachedInterfaces
         )
     }
 

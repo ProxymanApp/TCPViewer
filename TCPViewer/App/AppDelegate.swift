@@ -57,6 +57,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         // Wireshark must know the TLS key log before the first capture is dissected.
         TLSDecryptionStore.shared.start()
+        // The sidebar lists USB iPhones and iPads as soon as they're plugged in.
+        IOSDeviceMonitor.shared.start()
         cliCoordinator.start()
         sentryService.start()
         appConfiguration.applyAppearance()
@@ -261,6 +263,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ aNotification: Notification) {
+        // Leave no iPhone capture interfaces (rviN) behind.
+        IOSDeviceService.shared.stopAllRemoteInterfaces()
         diffExternalComparison.cleanUp()
         cliCoordinator.stop()
         TCPViewerMCPHTTPServer.shared.stop()

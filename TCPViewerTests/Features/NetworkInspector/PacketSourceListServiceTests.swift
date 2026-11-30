@@ -17,13 +17,15 @@ struct PacketSourceListServiceTests {
         let service = PacketSourceListService()
         let snapshot = service.snapshot(for: .empty)
 
-        #expect(snapshot.roots.map(\.title) == ["Capture", "Favorites", "All"])
+        #expect(snapshot.roots.map(\.title) == ["Capture", "Devices", "Favorites", "All"])
         #expect(snapshot.roots[0].children.map(\.title) == ["Overview"])
         #expect(snapshot.roots[0].children[0].workspaceMode == .overview)
         #expect(snapshot.roots[0].children[0].count == nil)
-        #expect(snapshot.roots[1].children.map(\.title) == ["Pinned", "Saved"])
+        #expect(snapshot.roots[1].children.map(\.title) == ["Device"])
+        #expect(snapshot.roots[1].children[0].workspaceMode == .device)
+        #expect(snapshot.roots[2].children.map(\.title) == ["Pinned", "Saved"])
         #expect(snapshot.firstItem { $0.id == PacketSourceListTreeBuilder.filesGroupID } == nil)
-        #expect(snapshot.roots[2].children.map(\.title) == ["Apps", "Domains"])
+        #expect(snapshot.roots[3].children.map(\.title) == ["Apps", "Domains"])
         #expect(snapshot.item(for: .apps)?.children.isEmpty == true)
         #expect(snapshot.item(for: .domains)?.children.isEmpty == true)
     }
@@ -731,10 +733,11 @@ struct PacketSourceListServiceTests {
             .snapshot(for: state)
             .filtered(matching: "chrome")
 
-        #expect(filtered.roots.map(\.title) == ["Capture", "All"])
+        #expect(filtered.roots.map(\.title) == ["Capture", "Devices", "All"])
         #expect(filtered.roots[0].children.map(\.title) == ["Overview"])
-        #expect(filtered.roots[1].children.map(\.title) == ["Apps"])
-        #expect(filtered.roots[1].children.first?.children.map(\.title) == ["Google Chrome"])
+        #expect(filtered.roots[1].children.map(\.title) == ["Device"])
+        #expect(filtered.roots[2].children.map(\.title) == ["Apps"])
+        #expect(filtered.roots[2].children.first?.children.map(\.title) == ["Google Chrome"])
     }
 
     private func makePacket(

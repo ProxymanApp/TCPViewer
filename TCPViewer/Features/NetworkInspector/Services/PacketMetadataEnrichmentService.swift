@@ -124,8 +124,15 @@ final class PacketMetadataEnrichmentService: PacketMetadataEnriching {
     private let maxPendingPacketIDsPerFlow: Int
     private let clientResolver: any PacketClientResolving
     private var dnsResolutionCache: DNSResolutionCache
-    private var flowMetadataByStreamID: [UInt32: FlowMetadata] = [:]
-    private var flowOrder: [UInt32] = []
+    /// A conversation as one capture point saw it: Wireshark gives this Mac's copy and an iPhone's copy of the
+    /// same 5-tuple one stream number, but each keeps its own client (the Mac's app vs. the iPhone's process).
+    private struct FlowKey: Hashable {
+        let streamID: UInt32
+        let deviceInterfaceID: String?
+    }
+
+    private var flowMetadataByStreamID: [FlowKey: FlowMetadata] = [:]
+    private var flowOrder: [FlowKey] = []
 
     init(
         maxCachedFlows: Int = 100_000,
@@ -169,8 +176,10 @@ final class PacketMetadataEnrichmentService: PacketMetadataEnriching {
         for packet in packets {
             dnsResolutionCache.observe(packet.dnsResolutions ?? [], at: packet.timestamp)
 
+            // iPhone packets name their own process (PKTAP); this Mac's sockets say nothing about them.
+            let resolvesMacClient = source == .live && !packet.tcpviewerIsRemoteDeviceCapture
             guard let streamID = packet.streamID else {
-                let resolution = source == .live ? clientResolver.resolution(for: packet) : nil
+                let resolution = resolvesMacClient ? clientResolver.resolution(for: packet) : nil
                 let direction = resolution?.direction ?? packet.direction
                 let dnsDomainName = resolvedDNSDomain(for: packet, direction: direction)
                 enrichedPackets.append(packet.tcpviewerApplying(
@@ -182,7 +191,8 @@ final class PacketMetadataEnrichmentService: PacketMetadataEnriching {
                 continue
             }
 
-            var metadata = metadataForFlow(streamID, packet: packet)
+            let flowKey = FlowKey(streamID: streamID, deviceInterfaceID: packet.tcpviewerIsRemoteDeviceCapture ? packet.interfaceID : nil)
+            var metadata = metadataForFlow(flowKey, packet: packet)
             var shouldBackfill = false
 
             if metadata.direction == nil {
@@ -196,7 +206,10 @@ final class PacketMetadataEnrichmentService: PacketMetadataEnriching {
                 shouldBackfill = true
             }
 
-            if source == .live, metadata.client == nil, let resolution = clientResolver.resolution(for: packet) {
+            if metadata.client == nil, let deviceClient = packet.client, packet.tcpviewerIsRemoteDeviceCapture {
+                metadata.client = deviceClient
+                shouldBackfill = true
+            } else if resolvesMacClient, metadata.client == nil, let resolution = clientResolver.resolution(for: packet) {
                 metadata.client = resolution.client
                 metadata.direction = resolution.direction
                 shouldBackfill = true
@@ -234,7 +247,7 @@ final class PacketMetadataEnrichmentService: PacketMetadataEnriching {
             )
             rememberPendingBackfillIfNeeded(packet.id, packet: packet, source: source, metadata: &metadata)
             metadata.lastSeen = packet.timestamp
-            flowMetadataByStreamID[streamID] = packet.tcpviewerEndsTCPConnection
+            flowMetadataByStreamID[flowKey] = packet.tcpviewerEndsTCPConnection
                 ? FlowMetadata(lastSeen: packet.timestamp)
                 : metadata
             enrichedPackets.append(enrichedPacket)
@@ -278,8 +291,8 @@ final class PacketMetadataEnrichmentService: PacketMetadataEnriching {
         }
     }
 
-    private func metadataForFlow(_ streamID: UInt32, packet: PacketSummary) -> FlowMetadata {
-        if let metadata = flowMetadataByStreamID[streamID] {
+    private func metadataForFlow(_ flowKey: FlowKey, packet: PacketSummary) -> FlowMetadata {
+        if let metadata = flowMetadataByStreamID[flowKey] {
             if shouldStartNewFlow(packet: packet, existingMetadata: metadata) {
                 return FlowMetadata(lastSeen: packet.timestamp)
             }
@@ -287,14 +300,14 @@ final class PacketMetadataEnrichmentService: PacketMetadataEnriching {
             return metadata
         }
 
-        flowOrder.append(streamID)
+        flowOrder.append(flowKey)
         if flowOrder.count > maxCachedFlows {
-            let removedStreamID = flowOrder.removeFirst()
-            flowMetadataByStreamID.removeValue(forKey: removedStreamID)
+            let removedFlowKey = flowOrder.removeFirst()
+            flowMetadataByStreamID.removeValue(forKey: removedFlowKey)
         }
 
         let metadata = FlowMetadata(lastSeen: packet.timestamp)
-        flowMetadataByStreamID[streamID] = metadata
+        flowMetadataByStreamID[flowKey] = metadata
         return metadata
     }
 
@@ -941,6 +954,11 @@ extension PacketSummary {
 }
 
 private extension PacketSummary {
+    /// Captured from an iPhone or iPad over USB (`rvictl`'s rviN interface), not from this Mac.
+    var tcpviewerIsRemoteDeviceCapture: Bool {
+        interfaceID?.hasPrefix("rvi") == true
+    }
+
     var tcpviewerUsesTCP: Bool {
         MacOSPacketClientResolver.SocketTransport(packet: self) == .tcp
     }

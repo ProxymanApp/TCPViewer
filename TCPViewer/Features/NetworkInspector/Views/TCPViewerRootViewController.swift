@@ -248,6 +248,14 @@ final class TCPViewerRootViewController: NSViewController {
         loadedOverviewViewController = controller
         return controller
     }
+    private var loadedDeviceCaptureViewController: DeviceCaptureViewController?
+    private var deviceCaptureViewController: DeviceCaptureViewController {
+        if let loadedDeviceCaptureViewController { return loadedDeviceCaptureViewController }
+        let controller = DeviceCaptureViewController()
+        controller.delegate = self
+        loadedDeviceCaptureViewController = controller
+        return controller
+    }
     #if DEBUG
     private var packetSelectionCrashReproducer: TCPViewerPacketSelectionCrashReproducer?
     #endif
@@ -479,14 +487,14 @@ final class TCPViewerRootViewController: NSViewController {
     }
 
     func toggleInspector() {
-        guard viewModel.snapshot.workspaceMode != .overview else {
+        guard !viewModel.snapshot.workspaceMode.replacesPacketWorkspace else {
             return
         }
         viewModel.toggleInspector()
     }
 
     func toggleInspector(placement: NetworkInspectorPlacement) {
-        guard viewModel.snapshot.workspaceMode != .overview else {
+        guard !viewModel.snapshot.workspaceMode.replacesPacketWorkspace else {
             return
         }
         viewModel.toggleInspector(placement: placement)
@@ -537,7 +545,7 @@ final class TCPViewerRootViewController: NSViewController {
     }
 
     func focusStructuredFilter() {
-        guard viewModel.snapshot.workspaceMode != .overview else {
+        guard !viewModel.snapshot.workspaceMode.replacesPacketWorkspace else {
             return
         }
         viewModel.setStructuredFilterVisible(true)
@@ -563,7 +571,7 @@ final class TCPViewerRootViewController: NSViewController {
     }
 
     func focusPacketDetailFilter() {
-        guard viewModel.snapshot.workspaceMode != .overview else {
+        guard !viewModel.snapshot.workspaceMode.replacesPacketWorkspace else {
             return
         }
         hasRequestedInspectorFocus = true
@@ -719,6 +727,7 @@ final class TCPViewerRootViewController: NSViewController {
         }
         workspaceViewController.render(snapshot: snapshot)
         loadedOverviewViewController?.render(snapshot: snapshot)
+        loadedDeviceCaptureViewController?.render(snapshot: snapshot)
         endpointStatisticsWindowController?.render(snapshot: snapshot)
         endpointStatisticsWindowController?.updateTitle(endpointStatisticsWindowTitle)
         loadedInspectorViewController?.render(snapshot: snapshot)
@@ -792,7 +801,7 @@ final class TCPViewerRootViewController: NSViewController {
     private func applyMainEmptyStateVisibility(_ snapshot: NetworkInspectorSnapshot) {
         guard !isClosed else { return }
         // Swap only the central content region so sidebar and status remain available.
-        let shouldShowEmptyState = !viewModel.isOffline && snapshot.workspaceMode != .overview && snapshot.shouldShowMainEmptyState
+        let shouldShowEmptyState = !viewModel.isOffline && !snapshot.workspaceMode.replacesPacketWorkspace && snapshot.shouldShowMainEmptyState
             && !(hasRequestedInspectorFocus && snapshot.isInspectorVisible)
         // Reapply both flags because AppKit can restore split-item visibility during initial layout.
         contentSplitViewController.view.isHidden = shouldShowEmptyState
@@ -815,17 +824,29 @@ final class TCPViewerRootViewController: NSViewController {
 
     private func applyWorkspaceVisibility(_ snapshot: NetworkInspectorSnapshot) {
         let showsOverview = snapshot.workspaceMode == .overview
-        workspaceViewController.view.isHidden = showsOverview
+        let showsDevice = snapshot.workspaceMode == .device
+        workspaceViewController.view.isHidden = snapshot.workspaceMode.replacesPacketWorkspace
         if showsOverview, loadedOverviewViewController?.parent == nil {
-            let controller = overviewViewController
-            workspaceContainerViewController.addChild(controller)
-            controller.view.frame = workspaceContainerViewController.view.bounds
-            controller.view.autoresizingMask = [.width, .height]
-            workspaceContainerViewController.view.addSubview(controller.view)
+            installInWorkspace(overviewViewController)
         }
         loadedOverviewViewController?.view.isHidden = !showsOverview
         if showsOverview { loadedOverviewViewController?.render(snapshot: snapshot) }
         else { loadedOverviewViewController?.suspend() }
+
+        if showsDevice, loadedDeviceCaptureViewController?.parent == nil {
+            installInWorkspace(deviceCaptureViewController)
+        }
+        loadedDeviceCaptureViewController?.view.isHidden = !showsDevice
+        if showsDevice { loadedDeviceCaptureViewController?.render(snapshot: snapshot) }
+        else { loadedDeviceCaptureViewController?.suspend() }
+    }
+
+    // Overview and Device fill the workspace area in place of the packet table.
+    private func installInWorkspace(_ controller: NSViewController) {
+        workspaceContainerViewController.addChild(controller)
+        controller.view.frame = workspaceContainerViewController.view.bounds
+        controller.view.autoresizingMask = [.width, .height]
+        workspaceContainerViewController.view.addSubview(controller.view)
     }
 
     private func renderSessionImportSheet(_ state: TCPViewSessionImportState) {
@@ -901,7 +922,7 @@ final class TCPViewerRootViewController: NSViewController {
     // Keep inspector placement and collapse state in sync with toolbar/view-model state.
     private func applyInspectorLayout(_ snapshot: NetworkInspectorSnapshot) {
         let placementChanged = appliedInspectorPlacement != snapshot.inspectorPlacement
-        let shouldShowInspector = snapshot.isInspectorVisible && snapshot.workspaceMode != .overview
+        let shouldShowInspector = snapshot.isInspectorVisible && !snapshot.workspaceMode.replacesPacketWorkspace
         if shouldShowInspector, inspectorItem == nil {
             let item = NSSplitViewItem(viewController: inspectorViewController)
             item.canCollapse = true
@@ -1084,7 +1105,7 @@ final class TCPViewerRootViewController: NSViewController {
         }
 
         guard !isRestoringInspectorDivider, inspectorItem != nil, appliedInspectorVisibility != nil,
-              viewModel.isActive, viewModel.snapshot.workspaceMode != .overview else { return }
+              viewModel.isActive, !viewModel.snapshot.workspaceMode.replacesPacketWorkspace else { return }
 
         persistCurrentInspectorLayout()
     }
@@ -1569,6 +1590,12 @@ extension TCPViewerRootViewController: SidebarViewControllerDelegate {
         viewModel.selectWorkspaceMode(mode)
     }
 
+    // A plugged-in device's row opens the Device page on that device.
+    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice udid: String) {
+        deviceCaptureViewController.selectDevice(udid: udid)
+        viewModel.selectWorkspaceMode(.device)
+    }
+
     func sidebarViewController(_ controller: SidebarViewController, didUpdateFilterText text: String) {
         viewModel.updateSourceListFilterText(text)
     }
@@ -1624,7 +1651,28 @@ extension TCPViewerRootViewController: SidebarViewControllerDelegate {
     }
 }
 
-extension TCPViewerRootViewController: CaptureOverviewViewControllerDelegate {
+extension TCPViewerRootViewController: CaptureOverviewViewControllerDelegate, DeviceCaptureViewControllerDelegate {
+    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestCaptureOn interfaceName: String, for device: IOSDevice) {
+        let source = PacketSourceDevice(udid: device.udid, name: device.name, isIPad: device.isIPad)
+        viewModel.captureDevice(interfaceName: interfaceName, device: source) { [weak self, weak controller] error in
+            guard let error else {
+                controller?.captureDidStart()
+                // The device's packets are what the user came for; its Device page keeps the capture controls.
+                self?.viewModel.showDevicePackets(interfaceName: interfaceName)
+                return
+            }
+            controller?.captureDidFail(message: error.message)
+        }
+    }
+
+    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestStopCaptureOn interfaceName: String) {
+        viewModel.stopDeviceCapture(interfaceName: interfaceName)
+    }
+
+    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestPacketsFor interfaceName: String) {
+        viewModel.showDevicePackets(interfaceName: interfaceName)
+    }
+
     func captureOverviewViewControllerDidRequestPackets(_ controller: CaptureOverviewViewController) {
         viewModel.showPacketsFromOverview()
     }

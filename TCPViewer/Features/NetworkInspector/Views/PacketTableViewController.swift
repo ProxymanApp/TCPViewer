@@ -255,6 +255,9 @@ final class PacketTableViewController: NSViewController {
     private let customColumnService = PacketCustomColumnService()
     private let columnService: PacketTableColumnService
     private let columnLayoutStore: PacketTableColumnLayoutStore
+    /// Device names by rvi interface, from the sidebar's device rows.
+    private var deviceNamesByInterface: [String: String] = [:]
+    private static let deviceColumnRevealedKey = "TCPViewer.packetTable.deviceColumnRevealed"
     private let columnVisibilityMenuController: PacketTableColumnVisibilityMenuController
     private var isRestoringColumnLayout = false
     private var selectionCallbackSuppressionDepth = 0
@@ -382,6 +385,7 @@ final class PacketTableViewController: NSViewController {
 
         let previousRowCount = rows.count
         let updatePlan = viewModel.render(snapshot: snapshot)
+        updateDeviceColumn(snapshot: snapshot)
         applyAppearanceConfiguration(reload: false)
 
         suppressSelectionCallbacks {
@@ -610,6 +614,28 @@ final class PacketTableViewController: NSViewController {
         }, customColumns: customColumnService.columns)
     }
 
+    // Name device rows like the sidebar does, and show the Device column the first time a capture has a device.
+    // After that it's the user's column: hiding it sticks.
+    private func updateDeviceColumn(snapshot: NetworkInspectorSnapshot) {
+        let names = snapshot.sourceListSnapshot.deviceNamesByInterface
+        if names != deviceNamesByInterface {
+            deviceNamesByInterface = names
+            if let columnIndex = tableView.tableColumns.firstIndex(where: { $0.identifier.rawValue == PacketTableColumnRole.device.rawValue }),
+               !tableView.tableColumns[columnIndex].isHidden {
+                tableView.reloadData(forRowIndexes: tableView.rows(in: tableView.visibleRect).toIndexSet, columnIndexes: IndexSet(integer: columnIndex))
+            }
+        }
+
+        let identifier = PacketTableColumnRole.device.rawValue
+        let defaults = configuration.userDefaults
+        guard !names.isEmpty, !defaults.bool(forKey: Self.deviceColumnRevealedKey) else { return }
+        defaults.set(true, forKey: Self.deviceColumnRevealedKey)
+        guard !columnService.isColumnVisible(identifier: identifier),
+              columnService.toggleColumnVisibility(identifier: identifier) else { return }
+        applyColumnVisibility(identifier: identifier)
+        saveColumnLayout()
+    }
+
     private func saveColumnLayout() {
         guard !isRestoringColumnLayout else {
             return
@@ -746,6 +772,10 @@ final class PacketTableViewController: NSViewController {
     private func text(for column: String, in row: PacketTableRow) -> String {
         if customColumnService.columns.contains(where: { $0.identifier == column }) {
             return customColumnService.value(columnIdentifier: column, packetID: row.id) ?? ""
+        }
+        if column == PacketTableColumnRole.device.rawValue, let interfaceID = row.deviceInterfaceID,
+           let name = deviceNamesByInterface[interfaceID] {
+            return name
         }
 
         return row.text(for: PacketTableColumnRole(columnIdentifier: column))
@@ -1351,3 +1381,9 @@ extension PacketTableViewController {
     }
 }
 #endif
+
+private extension NSRange {
+    var toIndexSet: IndexSet {
+        location == NSNotFound || length <= 0 ? IndexSet() : IndexSet(integersIn: location..<(location + length))
+    }
+}

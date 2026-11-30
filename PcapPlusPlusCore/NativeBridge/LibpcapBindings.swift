@@ -33,6 +33,25 @@ private func pcap_open_live(
     _ errbuf: UnsafeMutablePointer<CChar>
 ) -> OpaquePointer?
 
+@_silgen_name("pcap_create")
+private func pcap_create(_ source: UnsafePointer<CChar>, _ errbuf: UnsafeMutablePointer<CChar>) -> OpaquePointer?
+
+@_silgen_name("pcap_set_snaplen")
+private func pcap_set_snaplen(_ p: OpaquePointer?, _ snaplen: Int32) -> Int32
+
+@_silgen_name("pcap_set_timeout")
+private func pcap_set_timeout(_ p: OpaquePointer?, _ to_ms: Int32) -> Int32
+
+// Apple's libpcap: ask for DLT_PKTAP so each packet carries its interface, direction and process.
+@_silgen_name("pcap_set_want_pktap")
+private func pcap_set_want_pktap(_ p: OpaquePointer?, _ want: Int32) -> Int32
+
+@_silgen_name("pcap_activate")
+private func pcap_activate(_ p: OpaquePointer?) -> Int32
+
+@_silgen_name("pcap_statustostr")
+private func pcap_statustostr(_ status: Int32) -> UnsafePointer<CChar>?
+
 @_silgen_name("pcap_compile")
 private func pcap_compile(
     _ p: OpaquePointer?,
@@ -93,10 +112,22 @@ enum Libpcap {
     static let linktypeIPv4: Int32 = 228
     static let linktypeIPv6: Int32 = 229
     static let linktypeLinuxSLL2: Int32 = 276
+    // Apple PKTAP: DLT_PKTAP (DLT_USER2) on a live Darwin handle, LINKTYPE_PKTAP in capture files.
+    static let dltPKTAP: Int32 = 149
+    static let linktypePKTAP: Int32 = 258
 
     // Packets that start directly with an IPv4 or IPv6 header.
     static func isRawIP(_ linkType: Int32) -> Bool {
         linkType == dltRaw || linkType == linktypeRaw || linkType == linktypeIPv4 || linkType == linktypeIPv6
+    }
+
+    static func isPKTAP(_ linkType: Int32) -> Bool {
+        linkType == dltPKTAP || linkType == linktypePKTAP
+    }
+
+    /// `rviN` is the Remote Virtual Interface `rvictl` creates for a USB-connected iPhone or iPad.
+    static func isRemoteVirtualInterface(_ interfaceName: String) -> Bool {
+        interfaceName.hasPrefix("rvi")
     }
 
     static func validateFilter(_ expression: String, linkType: Int32 = dltEthernet, snapshotLength: Int32 = 65_535) -> String? {
@@ -125,6 +156,23 @@ enum Libpcap {
     }
 
     static func openLive(interfaceName: String, options: PCPPNativeCaptureOptionsDescriptor) throws -> OpaquePointer {
+        let handle = isRemoteVirtualInterface(interfaceName)
+            ? try openPKTAP(interfaceName: interfaceName, options: options)
+            : try openClassic(interfaceName: interfaceName, options: options)
+
+        if let expression = options.captureFilterExpression, !expression.isEmpty {
+            do {
+                try setFilter(expression, on: handle)
+            } catch {
+                pcap_close(handle)
+                throw error
+            }
+        }
+
+        return handle
+    }
+
+    private static func openClassic(interfaceName: String, options: PCPPNativeCaptureOptionsDescriptor) throws -> OpaquePointer {
         var errorBuffer = [CChar](repeating: 0, count: pcapErrorBufferSize)
         let handle = interfaceName.withCString { namePointer in
             pcap_open_live(
@@ -140,16 +188,32 @@ enum Libpcap {
             let message = String(cString: errorBuffer).trimmingCharacters(in: .whitespacesAndNewlines)
             throw NativeNSError(.captureStartFailed, message.isEmpty ? "libpcap could not open \(interfaceName)." : message)
         }
+        return handle
+    }
 
-        if let expression = options.captureFilterExpression, !expression.isEmpty {
-            do {
-                try setFilter(expression, on: handle)
-            } catch {
-                pcap_close(handle)
-                throw error
-            }
+    // An iOS device's rvi interface gives plain raw IP unless asked for PKTAP, which keeps each packet's
+    // Ethernet frame, device interface, direction and process. pcap_open_live can't ask, so build the handle.
+    private static func openPKTAP(interfaceName: String, options: PCPPNativeCaptureOptionsDescriptor) throws -> OpaquePointer {
+        var errorBuffer = [CChar](repeating: 0, count: pcapErrorBufferSize)
+        let created = interfaceName.withCString { pcap_create($0, &errorBuffer) }
+        guard let handle = created else {
+            let message = String(cString: errorBuffer).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw NativeNSError(.captureStartFailed, message.isEmpty ? "libpcap could not open \(interfaceName)." : message)
         }
 
+        _ = pcap_set_snaplen(handle, Int32(max(options.snapshotLength, 1)))
+        _ = pcap_set_timeout(handle, Int32(max(options.readTimeoutMilliseconds, 1)))
+        _ = pcap_set_want_pktap(handle, 1)
+        let status = pcap_activate(handle)
+        // Positive values are warnings; negative ones mean the handle can't capture.
+        guard status >= 0 else {
+            let detail = pcapError(handle)
+            let message = detail == "unknown libpcap error"
+                ? pcap_statustostr(status).map { String(cString: $0) } ?? detail
+                : detail
+            pcap_close(handle)
+            throw NativeNSError(.captureStartFailed, "libpcap could not open \(interfaceName): \(message)")
+        }
         return handle
     }
 

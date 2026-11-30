@@ -1107,6 +1107,7 @@ final class NetworkInspectorViewModel {
     private let preferences: NetworkInspectorPreferences
     private let sourceListService: PacketSourceListService
     private let pinService: PacketPinService
+    private var deviceMonitorObserver: NSObjectProtocol?
     private let savedPacketService: SavedPacketService
     private let quickFilterService: PacketQuickFilterService
     private let customFilterService: PacketCustomFilterService
@@ -1273,6 +1274,11 @@ final class NetworkInspectorViewModel {
         workspace.subscribe(self)
         self.statusMetricsSnapshot = workspace.statusMetricsService.snapshot
         paneSelection.didChange = { [weak self] in self?.rebuildSnapshot() }
+        // USB devices appear under Devices as soon as they're plugged in.
+        deviceMonitorObserver = NotificationCenter.default.addObserver(
+            forName: IOSDeviceMonitor.didChangeNotification, object: IOSDeviceMonitor.shared, queue: .main
+        ) { [weak self] _ in self?.applyPluggedDevices() }
+        applyPluggedDevices()
         if freshPane {
             filterMode = .builder
             displayFilterText = ""
@@ -1417,6 +1423,8 @@ final class NetworkInspectorViewModel {
         delegate = nil
         endpointStatisticsIngestHandler = nil
         captureWorkspace.unsubscribe(self)
+        if let deviceMonitorObserver { NotificationCenter.default.removeObserver(deviceMonitorObserver) }
+        deviceMonitorObserver = nil
     }
 
     // Command leases evaluate an inactive pane without subscribing it to live presentation updates.
@@ -2975,6 +2983,76 @@ final class NetworkInspectorViewModel {
         }
     }
 
+    private func applyPluggedDevices() {
+        let devices = (IOSDeviceMonitor.shared.inventory?.devices ?? []).map {
+            PacketSourceDevice(udid: $0.udid, name: $0.name, isIPad: $0.isIPad)
+        }
+        if sourceListService.updatePluggedDevices(devices) {
+            rebuildSnapshot()
+        }
+    }
+
+    // Add a USB device's rvi interface to the capture, so All holds this Mac's traffic and every device's.
+    // With nothing capturing yet, this Mac's interface starts first. Completes with the error, if any.
+    func captureDevice(interfaceName: String, device: PacketSourceDevice, completion: @escaping (TCPViewerCoreError?) -> Void) {
+        guard !isOffline, !isClosed else { completion(nil); return }
+        if sourceListService.rememberDevice(device, interfaceID: interfaceName) {
+            rebuildSnapshot()
+        }
+        let attach = { [weak self] in
+            guard let self else { return }
+            self.controller.attachLiveInterface(interfaceName) { [weak self] error in
+                self?.rebuildSnapshot()
+                completion(error)
+            }
+        }
+        guard !snapshot.base.sessionState.canStop else {
+            attach()
+            return
+        }
+        if let macInterface = macCaptureInterfaceID(), macInterface != snapshot.base.sessionState.selectedInterfaceID {
+            selectInterface(macInterface)
+        }
+        cancelWiresharkFilterEvaluation(clearMembership: true)
+        restorePersistentDocumentState()
+        controller.startLiveCapture { [weak self] in
+            guard let self else { return }
+            self.rebuildSnapshot()
+            let session = self.snapshot.base.sessionState
+            guard session.canStop else {
+                completion(session.lastError ?? TCPViewerCoreError(code: .liveSessionStartFailed, message: "This Mac's capture didn't start."))
+                return
+            }
+            attach()
+        }
+    }
+
+    /// Stops capturing one device; this Mac's capture and the other devices carry on.
+    func stopDeviceCapture(interfaceName: String) {
+        controller.detachLiveInterface(interfaceName) { [weak self] _ in
+            self?.rebuildSnapshot()
+        }
+    }
+
+    /// Shows the packets of the device captured on `interfaceName` once they arrive.
+    func showDevicePackets(interfaceName: String) {
+        selectSourceListWhenAvailable(.device(interfaceName, .allPackets))
+    }
+
+    // This Mac's own interface for a capture that devices join: the current one unless it's a device's,
+    // else the default route, else any capturable interface.
+    private func macCaptureInterfaceID() -> String? {
+        let session = snapshot.base.sessionState
+        let candidates = session.interfaceInventory.filter { $0.isSelectable && !$0.id.hasPrefix("rvi") }
+        if let selected = session.selectedInterfaceID, candidates.contains(where: { $0.id == selected }) {
+            return selected
+        }
+        if let route = session.activeInterfaceID, candidates.contains(where: { $0.id == route }) {
+            return route
+        }
+        return candidates.first?.id
+    }
+
     func pauseLiveCapture(completion: (() -> Void)? = nil) {
         guard !isOffline, !isClosed else { completion?(); return }
         controller.pauseLiveCapture { [weak self] in
@@ -3863,6 +3941,7 @@ final class NetworkInspectorViewModel {
     }
 
     deinit {
+        if let deviceMonitorObserver { NotificationCenter.default.removeObserver(deviceMonitorObserver) }
         pendingRebuildWorkItem?.cancel()
         activePacketTableFilterJob?.cancellationToken.cancel()
         lifetimeCancellation.cancel()
