@@ -52,6 +52,13 @@ private func pcap_activate(_ p: OpaquePointer?) -> Int32
 @_silgen_name("pcap_statustostr")
 private func pcap_statustostr(_ status: Int32) -> UnsafePointer<CChar>?
 
+@_silgen_name("pcap_offline_filter")
+private func pcap_offline_filter(
+    _ fp: UnsafePointer<bpf_program>,
+    _ h: UnsafePointer<pcap_pkthdr>,
+    _ pkt: UnsafePointer<UInt8>
+) -> Int32
+
 @_silgen_name("pcap_compile")
 private func pcap_compile(
     _ p: OpaquePointer?,
@@ -156,13 +163,22 @@ enum Libpcap {
     }
 
     static func openLive(interfaceName: String, options: PCPPNativeCaptureOptionsDescriptor) throws -> OpaquePointer {
-        let handle = isRemoteVirtualInterface(interfaceName)
+        let usesPKTAP = isRemoteVirtualInterface(interfaceName)
+        let handle = usesPKTAP
             ? try openPKTAP(interfaceName: interfaceName, options: options)
             : try openClassic(interfaceName: interfaceName, options: options)
 
         if let expression = options.captureFilterExpression, !expression.isEmpty {
             do {
-                try setFilter(expression, on: handle)
+                // Apple's libpcap can't compile any filter for DLT_PKTAP, so a PKTAP handle only checks the
+                // expression here; its capture loop filters the device frames (`LibpcapUserFilter`).
+                if usesPKTAP {
+                    if let message = validateFilter(expression) {
+                        throw NativeNSError(.invalidFilter, "Invalid libpcap syntax: \(message)")
+                    }
+                } else {
+                    try setFilter(expression, on: handle)
+                }
             } catch {
                 pcap_close(handle)
                 throw error
@@ -295,5 +311,62 @@ enum Libpcap {
         }
         let message = String(cString: pointer).trimmingCharacters(in: .whitespacesAndNewlines)
         return message.isEmpty ? "unknown libpcap error" : message
+    }
+}
+
+/// A capture filter applied to frames after capture, for handles the kernel can't filter (Apple PKTAP on an iPhone's
+/// rvi interface). Compiled once per link type it meets; used by one capture loop only.
+final class LibpcapUserFilter {
+    private let expression: String
+    private let snapshotLength: Int32
+    /// nil for a link type the expression can't apply to (e.g. `ether host` on raw IP): those frames never match.
+    private var filters: [Int32: CompiledFilter?] = [:]
+
+    /// nil when there's no expression, so callers skip filtering entirely.
+    init?(expression: String?, snapshotLength: Int) {
+        guard let expression, !expression.isEmpty else { return nil }
+        self.expression = expression
+        self.snapshotLength = Int32(max(snapshotLength, 1))
+    }
+
+    func matches(_ bytes: Data, originalLength: Int, linkLayerType: Int32) -> Bool {
+        let filter: CompiledFilter?
+        if let cached = filters[linkLayerType] {
+            filter = cached
+        } else {
+            filter = CompiledFilter(expression: expression, linkLayerType: linkLayerType, snapshotLength: snapshotLength)
+            filters[linkLayerType] = filter
+        }
+        return filter?.matches(bytes, originalLength: originalLength) ?? false
+    }
+
+    private final class CompiledFilter {
+        private let handle: OpaquePointer
+        private var program: bpf_program
+
+        init?(expression: String, linkLayerType: Int32, snapshotLength: Int32) {
+            guard let handle = pcap_open_dead(linkLayerType, snapshotLength) else { return nil }
+            var program = bpf_program()
+            let result = expression.withCString { pcap_compile(handle, &program, $0, 1, 0xffff_ffff) }
+            guard result == 0 else {
+                pcap_close(handle)
+                return nil
+            }
+            self.handle = handle
+            self.program = program
+        }
+
+        deinit {
+            pcap_freecode(&program)
+            pcap_close(handle)
+        }
+
+        func matches(_ bytes: Data, originalLength: Int) -> Bool {
+            var header = pcap_pkthdr(ts: timeval(), caplen: UInt32(bytes.count), len: UInt32(max(originalLength, bytes.count)))
+            return bytes.withUnsafeBytes { buffer in
+                guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return false }
+                return pcap_offline_filter(&program, &header, base) != 0
+            }
+        }
     }
 }

@@ -65,6 +65,12 @@ struct PacketSourceDevice: Equatable, Sendable {
     let udid: String
     let name: String
     let isIPad: Bool
+
+    /// The interface ID this device's packets are recorded under. rvictl hands the next device the same rvi0
+    /// once the last one stops, so packets are keyed by device, not by interface name.
+    var captureIdentifier: String { Self.captureIdentifier(udid: udid) }
+
+    static func captureIdentifier(udid: String) -> String { "rvi@\(udid)" }
 }
 
 enum PacketSourceListItemKind: Hashable, Sendable {

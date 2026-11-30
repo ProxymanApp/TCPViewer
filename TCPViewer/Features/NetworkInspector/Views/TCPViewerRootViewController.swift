@@ -1658,7 +1658,7 @@ extension TCPViewerRootViewController: CaptureOverviewViewControllerDelegate, De
             guard let error else {
                 controller?.captureDidStart()
                 // The device's packets are what the user came for; its Device page keeps the capture controls.
-                self?.viewModel.showDevicePackets(interfaceName: interfaceName)
+                self?.viewModel.showDevicePackets(udid: device.udid)
                 return
             }
             controller?.captureDidFail(message: error.message)
@@ -1669,8 +1669,8 @@ extension TCPViewerRootViewController: CaptureOverviewViewControllerDelegate, De
         viewModel.stopDeviceCapture(interfaceName: interfaceName)
     }
 
-    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestPacketsFor interfaceName: String) {
-        viewModel.showDevicePackets(interfaceName: interfaceName)
+    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestPacketsFor device: IOSDevice) {
+        viewModel.showDevicePackets(udid: device.udid)
     }
 
     func captureOverviewViewControllerDidRequestPackets(_ controller: CaptureOverviewViewController) {

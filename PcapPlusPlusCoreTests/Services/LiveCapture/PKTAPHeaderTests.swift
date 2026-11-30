@@ -72,6 +72,30 @@ struct PKTAPHeaderTests {
         #expect(kept.linkLayerType == Libpcap.dltPKTAP)
     }
 
+    // Packets of one process share one metadata object: a stored device packet costs a pointer, not a copy.
+    @Test func metadataCacheSharesOneObjectPerProcess() throws {
+        var cache = NativeRemoteCaptureMetadataCache()
+        let first = try #require(PKTAPHeader(packet: PKTAPTestHeader.make(flags: PKTAPHeader.directionOutFlag, processID: 9, processName: "Weather")))
+        let second = try #require(PKTAPHeader(packet: PKTAPTestHeader.make(flags: PKTAPHeader.directionOutFlag, processID: 9, processName: "Weather")))
+        let inbound = try #require(PKTAPHeader(packet: PKTAPTestHeader.make(flags: PKTAPHeader.directionInFlag, processID: 9, processName: "Weather")))
+
+        #expect(cache.metadata(for: first) === cache.metadata(for: second))
+        #expect(cache.metadata(for: first) !== cache.metadata(for: inbound))
+        #expect(cache.metadata(for: inbound).direction == .inbound)
+    }
+
+    @Test func userFilterCompilesPerLinkTypeAndRejectsWhatCannotApply() {
+        let ethernetTCP = AttachedInterfaceCaptureTestsFrames.tcpFrame
+        let rawTCP = Data(ethernetTCP.dropFirst(14))
+        let filter = LibpcapUserFilter(expression: "tcp", snapshotLength: 65_535)
+        #expect(filter?.matches(ethernetTCP, originalLength: ethernetTCP.count, linkLayerType: Libpcap.dltEthernet) == true)
+        #expect(filter?.matches(rawTCP, originalLength: rawTCP.count, linkLayerType: Libpcap.dltRaw) == true)
+        #expect(LibpcapUserFilter(expression: "udp", snapshotLength: 65_535)?.matches(ethernetTCP, originalLength: ethernetTCP.count, linkLayerType: Libpcap.dltEthernet) == false)
+        // `ether host` has no meaning on raw IP: like the kernel, nothing matches rather than everything.
+        #expect(LibpcapUserFilter(expression: "ether host 00:11:22:33:44:55", snapshotLength: 65_535)?.matches(rawTCP, originalLength: rawTCP.count, linkLayerType: Libpcap.dltRaw) == false)
+        #expect(LibpcapUserFilter(expression: "", snapshotLength: 65_535) == nil)
+    }
+
     @Test func onlyRemoteVirtualInterfacesUsePKTAP() {
         #expect(Libpcap.isRemoteVirtualInterface("rvi0"))
         #expect(Libpcap.isRemoteVirtualInterface("rvi12"))
@@ -113,4 +137,13 @@ enum PKTAPTestHeader {
     private static func write(_ value: [UInt8], at offset: Int, into bytes: inout [UInt8]) {
         bytes.replaceSubrange(offset..<offset + value.count, with: value)
     }
+}
+
+/// Frames shared by the PKTAP and attached-interface tests.
+enum AttachedInterfaceCaptureTestsFrames {
+    static let tcpFrame = Data([
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0x08, 0x00,
+        0x45, 0x00, 0x00, 0x28, 0x00, 0x01, 0x00, 0x00, 0x40, 0x06, 0x00, 0x00, 192, 168, 0, 1, 192, 168, 0, 2,
+        0xd4, 0x31, 0x01, 0xbb, 0, 0, 0, 1, 0, 0, 0, 0, 0x50, 0x02, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+    ])
 }

@@ -419,6 +419,7 @@ private struct DeviceCaptureCaption: View {
         switch stage {
         case .loading: "Looking for Devices…"
         case .toolsMissing(.xcodeNotSetUp): "Open Xcode Once"
+        case .toolsMissing(.devicectlFailed): "Can't Read Your Devices"
         case .toolsMissing: "Install Xcode"
         case .waiting: "Connect a Device"
         case .issue(let device, .notTrusted): "Trust This Mac on \(device.name)"
@@ -437,6 +438,8 @@ private struct DeviceCaptureCaption: View {
             nil
         case .toolsMissing(.xcodeNotSetUp):
             "Xcode installs Apple's device tools the first time it opens. Open Xcode, let it finish, then come back."
+        case .toolsMissing(.devicectlFailed(let message)):
+            "Xcode's device tool didn't answer: \(message) Open Xcode once so it can finish setting up (accept its license if it asks), then check again."
         case .toolsMissing:
             "TCP Viewer captures an iPhone's traffic with Apple's developer tools, which come with Xcode. Install Xcode and open it once."
         case .waiting:
@@ -460,7 +463,7 @@ private struct DeviceCaptureCaption: View {
 
     @ViewBuilder private var buttons: some View {
         switch stage {
-        case .toolsMissing(.xcodeNotSetUp):
+        case .toolsMissing(.xcodeNotSetUp), .toolsMissing(.devicectlFailed):
             HStack(spacing: 10) {
                 Button("Open Xcode", action: actions.openXcode)
                     .buttonStyle(.borderedProminent)

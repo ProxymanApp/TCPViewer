@@ -1728,13 +1728,14 @@ final class TCPViewerWorkspaceController {
         }
     }
 
-    /// Adds an interface (a USB iPhone's rviN) to the running capture; completes on the main queue.
-    func attachLiveInterface(_ interfaceID: String, completion: @escaping (TCPViewerCoreError?) -> Void) {
+    /// Adds an interface (a USB iPhone's rviN) to the running capture, its packets identified as `identifier`;
+    /// completes on the main queue.
+    func attachLiveInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping (TCPViewerCoreError?) -> Void) {
         guard let liveSession, snapshot.sessionState.canStop else {
             completion(TCPViewerCoreError(code: .liveSessionControlFailed, message: "Start a capture before adding \(interfaceID)."))
             return
         }
-        liveSession.attachInterface(interfaceID) { [weak self] result in
+        liveSession.attachInterface(interfaceID, recordedAs: identifier) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 switch result {

@@ -2987,21 +2987,27 @@ final class NetworkInspectorViewModel {
         let devices = (IOSDeviceMonitor.shared.inventory?.devices ?? []).map {
             PacketSourceDevice(udid: $0.udid, name: $0.name, isIPad: $0.isIPad)
         }
-        if sourceListService.updatePluggedDevices(devices) {
-            rebuildSnapshot()
-        }
+        sourceListService.updatePluggedDevices(devices)
+        rebuildSnapshot()
     }
 
     // Add a USB device's rvi interface to the capture, so All holds this Mac's traffic and every device's.
     // With nothing capturing yet, this Mac's interface starts first. Completes with the error, if any.
     func captureDevice(interfaceName: String, device: PacketSourceDevice, completion: @escaping (TCPViewerCoreError?) -> Void) {
-        guard !isOffline, !isClosed else { completion(nil); return }
-        if sourceListService.rememberDevice(device, interfaceID: interfaceName) {
+        guard !isOffline, !isClosed else {
+            completion(TCPViewerCoreError(
+                code: .liveSessionStartFailed,
+                message: "This tab shows a saved capture. Open a new tab to capture \(device.name)."
+            ))
+            return
+        }
+        let identifier = device.captureIdentifier
+        if sourceListService.rememberDevice(device, interfaceID: identifier) {
             rebuildSnapshot()
         }
         let attach = { [weak self] in
             guard let self else { return }
-            self.controller.attachLiveInterface(interfaceName) { [weak self] error in
+            self.controller.attachLiveInterface(interfaceName, recordedAs: identifier) { [weak self] error in
                 self?.rebuildSnapshot()
                 completion(error)
             }
@@ -3034,9 +3040,9 @@ final class NetworkInspectorViewModel {
         }
     }
 
-    /// Shows the packets of the device captured on `interfaceName` once they arrive.
-    func showDevicePackets(interfaceName: String) {
-        selectSourceListWhenAvailable(.device(interfaceName, .allPackets))
+    /// Shows the device's packets once they arrive.
+    func showDevicePackets(udid: String) {
+        selectSourceListWhenAvailable(.device(PacketSourceDevice.captureIdentifier(udid: udid), .allPackets))
     }
 
     // This Mac's own interface for a capture that devices join: the current one unless it's a device's,

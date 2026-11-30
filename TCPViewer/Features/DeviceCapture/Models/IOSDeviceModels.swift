@@ -65,6 +65,8 @@ struct IOSDeviceInventory: Equatable {
         /// No Xcode (devicectl), or Xcode was never opened so its device support (rvictl) isn't installed.
         case xcodeMissing
         case xcodeNotSetUp
+        /// devicectl ran but failed (e.g. Xcode's license or first-launch setup is pending); its message.
+        case devicectlFailed(String)
     }
 
     var tools: Tools

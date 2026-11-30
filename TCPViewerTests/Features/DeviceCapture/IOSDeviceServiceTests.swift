@@ -123,6 +123,26 @@ struct IOSDeviceServiceTests {
         #expect(devicectlRuns == 3)
     }
 
+    // A failed listing reports devicectl's own words and keeps the names already known, instead of
+    // calling every device untrusted.
+    @Test func failedListingKeepsWhatWasKnown() {
+        var environment = Self.environment(usbSerials: [Self.iPhoneUDID, Self.iPadUDID])
+        let known = IOSDevice(udid: Self.iPhoneUDID, name: "Test iPhone", modelName: nil, isIPad: false, osVersion: "27.2",
+                              developerMode: .enabled, isPaired: true)
+        environment.runTool = { _, _ in
+            IOSDeviceToolOutput(status: 69, standardOutput: Data(), standardError: "You have not agreed to the Xcode license.\nMore")
+        }
+
+        let inventory = IOSDeviceService.readInventory(
+            environment: environment,
+            previous: IOSDeviceInventory(tools: .ready, devices: [known], usbSerials: [Self.iPhoneUDID]),
+            includeDetails: true
+        )
+
+        #expect(inventory.tools == .devicectlFailed("You have not agreed to the Xcode license."))
+        #expect(inventory.devices.map(\.name) == ["Test iPhone", "iPhone or iPad"])
+    }
+
     @Test func nothingOnUSBNeedsNoDevicectl() {
         var devicectlRuns = 0
         var environment = Self.environment(usbSerials: [])

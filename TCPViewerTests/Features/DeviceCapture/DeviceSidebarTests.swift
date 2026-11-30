@@ -100,6 +100,36 @@ struct DeviceSidebarTests {
         #expect(PacketTableColumnService().definition(identifier: "device")?.isDefaultVisible == false)
     }
 
+    // rvictl reuses rvi0 for the next device, so packets are keyed per device, still recognised as device traffic.
+    @Test func captureIdentifiersAreOnePerDevice() {
+        #expect(Self.phone.captureIdentifier != Self.tablet.captureIdentifier)
+        #expect(Self.phone.captureIdentifier == PacketSourceDevice.captureIdentifier(udid: Self.phone.udid))
+        let packet = packet(1, interface: Self.phone.captureIdentifier, app: "Zalo", domain: nil)
+        #expect(PacketSourceListClassifier.deviceInterfaceID(for: packet) == Self.phone.captureIdentifier)
+    }
+
+    // Capturing a device needs a live tab; a tab showing a saved file says so instead of pretending to start.
+    @Test func capturingADeviceInAFileTabExplainsWhy() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = UserDefaults(suiteName: "DeviceSidebarTests.\(UUID().uuidString)")!
+        let workspace = TCPViewerCaptureWorkspace(
+            services: .foundation,
+            kind: .offline,
+            userDefaults: defaults,
+            pinService: PacketPinService(storageURL: directory.appendingPathComponent("Pins.json")),
+            savedPacketService: SavedPacketService(storageURL: directory.appendingPathComponent("Saved.json")),
+            customFilterService: PacketCustomFilterService(storageURL: directory.appendingPathComponent("Filters.json"))
+        )
+        let viewModel = NetworkInspectorViewModel(services: .foundation, captureWorkspace: workspace, userDefaults: defaults)
+        var received: TCPViewerCoreError?
+        viewModel.captureDevice(interfaceName: "rvi0", device: Self.phone) { received = $0 }
+
+        let error = try #require(received)
+        #expect(error.message.contains("saved capture"))
+        viewModel.close()
+    }
+
     @Test func sessionFilesKeepDeviceSelections() {
         let domain = PacketSourceDomainKey(rawValue: "log.api.zaloapp.com", isMissingDomain: false)
         for selection: PacketSourceListSelection in [.device("rvi0", .allPackets), .device("rvi1", .appDomain(PacketSourceClientKey(rawValue: "name:Zalo"), domain))] {

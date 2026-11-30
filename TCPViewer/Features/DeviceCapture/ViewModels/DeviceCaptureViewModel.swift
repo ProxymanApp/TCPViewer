@@ -13,7 +13,7 @@ protocol DeviceCaptureViewModelDelegate: AnyObject {
     func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didPrepareInterface interfaceName: String, for device: IOSDevice)
     /// Stop capturing the device on `interfaceName`; the rest of the capture carries on.
     func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didRequestStopCaptureOn interfaceName: String)
-    func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didRequestPacketsFor interfaceName: String)
+    func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didRequestPacketsFor device: IOSDevice)
 }
 
 /// Drives the Device page: follows the shared device monitor, walks a device through Developer Mode's restart,
@@ -147,8 +147,8 @@ final class DeviceCaptureViewModel {
     }
 
     func showPackets() {
-        guard case .capturing(_, let interfaceName) = stage else { return }
-        delegate?.deviceCaptureViewModel(self, didRequestPacketsFor: interfaceName)
+        guard case .capturing(let device, _) = stage else { return }
+        delegate?.deviceCaptureViewModel(self, didRequestPacketsFor: device)
     }
 
     // MARK: Stage
@@ -196,7 +196,9 @@ final class DeviceCaptureViewModel {
             }
             return .waiting
         }
-        if let interfaceName = interfaces[device.udid], liveCapture.isCapturing, liveCapture.interfaceIDs.contains(interfaceName) {
+        // The capture reports the device by its capture identifier, not by the rviN it reads.
+        if let interfaceName = interfaces[device.udid], liveCapture.isCapturing,
+           liveCapture.interfaceIDs.contains(PacketSourceDevice.captureIdentifier(udid: device.udid)) {
             return .capturing(device, interfaceName: interfaceName)
         }
         if startingUDID == device.udid { return .starting(device) }

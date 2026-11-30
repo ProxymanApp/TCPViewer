@@ -123,7 +123,8 @@ final class IOSDeviceService: IOSDeviceServicing {
     ) -> IOSDeviceInventory {
         let usbSerials = (try? environment.usbDeviceSerials()) ?? []
         // A device still waiting for Trust gets details every time: trusting changes nothing on USB.
-        if !includeDetails, let previous, previous.usbSerials == usbSerials, previous.devices.allSatisfy(\.isPaired) {
+        if !includeDetails, let previous, previous.tools == .ready, previous.usbSerials == usbSerials,
+           previous.devices.allSatisfy(\.isPaired) {
             return previous
         }
         guard let devicectl = environment.devicectlPath() else {
@@ -136,7 +137,15 @@ final class IOSDeviceService: IOSDeviceServicing {
             json = nil
         } else {
             let listing = environment.runTool(devicectl, ["list", "devices", "--quiet", "--timeout", "10", "--json-output", "-"])
-            json = listing.status == 0 ? listing.standardOutput : nil
+            // A failed listing says nothing about trust: report it, keeping the names already known.
+            guard listing.status == 0, IOSDeviceCatalog.isValidListing(listing.standardOutput) else {
+                return IOSDeviceInventory(
+                    tools: .devicectlFailed(IOSDeviceCatalog.failureMessage(listing)),
+                    devices: IOSDeviceCatalog.devices(usbSerials: usbSerials, known: previous?.devices ?? []),
+                    usbSerials: usbSerials
+                )
+            }
+            json = listing.standardOutput
         }
         let tools: IOSDeviceInventory.Tools = environment.isExecutable(rvictlPath) ? .ready : .xcodeNotSetUp
         return IOSDeviceInventory(tools: tools, devices: IOSDeviceCatalog.devices(usbSerials: usbSerials, devicectlJSON: json),
@@ -256,6 +265,25 @@ enum IOSDeviceCatalog {
                 isPaired: match.connectionProperties?.pairingState == "paired"
             )
         }
+    }
+
+    static func isValidListing(_ data: Data) -> Bool {
+        (try? JSONDecoder().decode(Listing.self, from: data)) != nil
+    }
+
+    /// devicectl's own words for why it failed, or its exit status.
+    static func failureMessage(_ output: IOSDeviceToolOutput) -> String {
+        let firstLine = output.standardError.split(whereSeparator: \.isNewline).first.map(String.init)?
+            .trimmingCharacters(in: .whitespaces)
+        if let firstLine, !firstLine.isEmpty { return firstLine }
+        return "devicectl exited with status \(output.status)"
+    }
+
+    // USB devices with what an earlier listing knew about them; unknown ones as untrusted placeholders.
+    static func devices(usbSerials: [String], known: [IOSDevice]) -> [IOSDevice] {
+        let knownByUDID = Dictionary(known.map { ($0.udid.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        let placeholders = devices(usbSerials: usbSerials, devicectlJSON: nil)
+        return placeholders.map { knownByUDID[$0.udid.uppercased()] ?? $0 }
     }
 
     /// usbmuxd's ListDevices reply lists each device once per link; keep the USB ones.

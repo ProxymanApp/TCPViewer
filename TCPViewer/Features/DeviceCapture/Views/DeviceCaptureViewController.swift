@@ -13,7 +13,7 @@ protocol DeviceCaptureViewControllerDelegate: AnyObject {
     /// Add the device's interface to the live capture; call `captureDidStart` or `captureDidFail` when done.
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestCaptureOn interfaceName: String, for device: IOSDevice)
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestStopCaptureOn interfaceName: String)
-    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestPacketsFor interfaceName: String)
+    func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestPacketsFor device: IOSDevice)
 }
 
 /// The Device page: hosts the SwiftUI connection guide and turns its buttons into capture requests.
@@ -123,7 +123,7 @@ extension DeviceCaptureViewController: DeviceCaptureViewModelDelegate {
         delegate?.deviceCaptureViewController(self, didRequestStopCaptureOn: interfaceName)
     }
 
-    func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didRequestPacketsFor interfaceName: String) {
-        delegate?.deviceCaptureViewController(self, didRequestPacketsFor: interfaceName)
+    func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didRequestPacketsFor device: IOSDevice) {
+        delegate?.deviceCaptureViewController(self, didRequestPacketsFor: device)
     }
 }

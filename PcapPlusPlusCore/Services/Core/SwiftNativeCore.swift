@@ -731,6 +731,8 @@ private struct PCPPNativeAttachedCapture {
     let handle: OpaquePointer
     let linkLayerType: Int32
     let queue: DispatchQueue
+    /// What its packets carry as their interface identifier, e.g. one per device so a reused rvi0 stays apart.
+    let identifier: String
 }
 
 private struct PCPPNativeLiveSessionState {
@@ -868,13 +870,15 @@ final class PCPPNativeLiveSession {
         phaseHandler?(.running, "Capture running on \(interfaceIdentifier).")
         let interfaceName = interfaceIdentifier
         captureQueue.async { [weak self] in
-            self?.captureLoop(handle: openedHandle, interfaceName: interfaceName, linkLayerType: linkLayerType, isAttached: false)
+            self?.captureLoop(handle: openedHandle, interfaceName: interfaceName, recordedAs: interfaceName,
+                              linkLayerType: linkLayerType, isAttached: false)
         }
     }
 
     /// Captures another interface into this running session, such as a USB iPhone's rvi0 next to Wi-Fi.
-    /// Its packets join the same store and numbering; a failure on it drops only that interface.
-    func attachInterface(_ interfaceName: String) throws {
+    /// Its packets join the same store and numbering, identified as `identifier` (the interface name by default);
+    /// a failure on it drops only that interface.
+    func attachInterface(_ interfaceName: String, recordedAs identifier: String? = nil) throws {
         let canAttach = state.read { state in
             state.running && interfaceName != interfaceIdentifier && state.attachedCaptures[interfaceName] == nil
         }
@@ -891,15 +895,19 @@ final class PCPPNativeLiveSession {
         queue.setSpecific(key: attachedQueueKey, value: interfaceName)
         let accepted = state.write { state -> Bool in
             guard state.running, state.attachedCaptures[interfaceName] == nil else { return false }
-            state.attachedCaptures[interfaceName] = PCPPNativeAttachedCapture(handle: handle, linkLayerType: linkLayerType, queue: queue)
+            state.attachedCaptures[interfaceName] = PCPPNativeAttachedCapture(
+                handle: handle, linkLayerType: linkLayerType, queue: queue, identifier: identifier ?? interfaceName
+            )
             return true
         }
         guard accepted else {
             captureBackend.close(handle)
             return
         }
+        let recordedIdentifier = identifier ?? interfaceName
         queue.async { [weak self] in
-            self?.captureLoop(handle: handle, interfaceName: interfaceName, linkLayerType: linkLayerType, isAttached: true)
+            self?.captureLoop(handle: handle, interfaceName: interfaceName, recordedAs: recordedIdentifier,
+                              linkLayerType: linkLayerType, isAttached: true)
         }
         healthHandler?(healthSnapshot)
     }
@@ -1256,7 +1264,12 @@ final class PCPPNativeLiveSession {
     }
 
     // One loop per interface: the session's own and each attached one store into the same packet store.
-    private func captureLoop(handle: OpaquePointer, interfaceName: String, linkLayerType: Int32, isAttached: Bool) {
+    private func captureLoop(handle: OpaquePointer, interfaceName: String, recordedAs identifier: String, linkLayerType: Int32, isAttached: Bool) {
+        // PKTAP handles can't take a kernel filter, so their frames are filtered here.
+        let userFilter = Libpcap.isPKTAP(linkLayerType)
+            ? LibpcapUserFilter(expression: options.captureFilterExpression, snapshotLength: options.snapshotLength)
+            : nil
+        var remoteMetadata = NativeRemoteCaptureMetadataCache()
         while true {
             let shouldContinue = state.read { state in
                 state.running && (!isAttached || state.attachedCaptures[interfaceName]?.handle == handle)
@@ -1293,15 +1306,15 @@ final class PCPPNativeLiveSession {
                 return
             }
             let packetTimestamp = Date(timeIntervalSince1970: TimeInterval(next.header.ts.tv_sec) + TimeInterval(next.header.ts.tv_usec) / 1_000_000)
+            // An iPhone's rvi interface wraps each frame in PKTAP: store the frame, keep the header's facts.
+            let frame = LiveCaptureFrame.make(bytes: next.bytes, originalLength: Int(next.header.len), linkLayerType: linkLayerType)
+            if let userFilter, !userFilter.matches(frame.bytes, originalLength: frame.originalLength, linkLayerType: frame.linkLayerType) {
+                continue
+            }
+            let remoteCapture = frame.header.map { remoteMetadata.metadata(for: $0) }
             let captured: (record: NativePacketRecord, analyzed: AnalyzedPacket)
             do {
                 captured = try state.write {
-                    // An iPhone's rvi interface wraps each frame in PKTAP: store the frame, keep the header's facts.
-                    let frame = LiveCaptureFrame.make(
-                        bytes: next.bytes,
-                        originalLength: Int(next.header.len),
-                        linkLayerType: linkLayerType
-                    )
                     let record = NativePacketRecord(
                         identifier: $0.packetNumber,
                         packetNumber: $0.packetNumber,
@@ -1309,12 +1322,12 @@ final class PCPPNativeLiveSession {
                         rawBytes: frame.bytes,
                         originalLength: frame.originalLength,
                         linkLayerType: frame.linkLayerType,
-                        interfaceIdentifier: interfaceName,
+                        interfaceIdentifier: identifier,
                         interfaceName: interfaceName,
                         packetComment: nil,
                         interfaceDescription: frame.header?.deviceInterfaceName.map { "iOS device \($0)" },
                         packetFlags: frame.header?.pcapNGFlags,
-                        remoteCapture: frame.header?.remoteCaptureMetadata
+                        remoteCapture: remoteCapture
                     )
                     let analyzed = PacketAnalyzer(record: record).analyze()
                     try $0.packetStore.append(record)
@@ -1492,7 +1505,7 @@ final class PCPPNativeLiveSession {
             packetsObserved: state.packetsReceived + state.packetsDropped,
             lastUpdated: Date(),
             statusMessage: status ?? state.statusMessage,
-            attachedInterfaces: state.attachedCaptures.keys.sorted()
+            attachedInterfaces: state.attachedCaptures.values.map(\.identifier).sorted()
         )
     }
 }

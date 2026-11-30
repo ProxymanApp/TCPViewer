@@ -8,9 +8,41 @@
 import Foundation
 
 /// What an iOS device's PKTAP header says about one packet: the device process that owns its socket and its direction.
-struct NativeRemoteCaptureMetadata: Sendable, Equatable {
+/// A class, so a stored packet without one costs a nil pointer instead of an inline struct of strings.
+final class NativeRemoteCaptureMetadata: Sendable, Equatable {
     let process: PacketClient?
     let direction: PacketDirection?
+
+    init(process: PacketClient?, direction: PacketDirection?) {
+        self.process = process
+        self.direction = direction
+    }
+
+    static func == (lhs: NativeRemoteCaptureMetadata, rhs: NativeRemoteCaptureMetadata) -> Bool {
+        lhs.process == rhs.process && lhs.direction == rhs.direction
+    }
+}
+
+/// Hands out one metadata object per process and direction, so a device's packets share it instead of each
+/// allocating their own. Owned by one capture loop; bounded so a long capture can't grow it without limit.
+struct NativeRemoteCaptureMetadataCache {
+    private struct Key: Hashable {
+        let processID: Int32?
+        let processName: String?
+        let direction: PacketDirection?
+    }
+
+    private static let limit = 1_024
+    private var objects: [Key: NativeRemoteCaptureMetadata] = [:]
+
+    mutating func metadata(for header: PKTAPHeader) -> NativeRemoteCaptureMetadata {
+        let key = Key(processID: header.processID, processName: header.processName, direction: header.direction)
+        if let object = objects[key] { return object }
+        if objects.count >= Self.limit { objects.removeAll(keepingCapacity: true) }
+        let object = header.remoteCaptureMetadata
+        objects[key] = object
+        return object
+    }
 }
 
 /// Apple's `struct pktap_header` (xnu `bsd/net/pktap.h`), which an iOS device's remote virtual interface (`rvi0`)

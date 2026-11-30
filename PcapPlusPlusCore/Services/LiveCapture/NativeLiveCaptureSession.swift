@@ -133,8 +133,8 @@ public final class NativeLiveCaptureSession: LiveCaptureSessionProviding, @unche
         state.healthSnapshot(completion: completion)
     }
 
-    public func attachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
-        state.attachInterface(interfaceID, completion: completion)
+    public func attachInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping TCPViewerVoidCompletion) {
+        state.attachInterface(interfaceID, recordedAs: identifier, completion: completion)
     }
 
     public func detachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
@@ -511,11 +511,11 @@ private final class NativeLiveCaptureSessionState: @unchecked Sendable {
     }
 
     // Opening a device's handle and joining its loop are blocking, so they run on the session queue.
-    func attachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
+    func attachInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping TCPViewerVoidCompletion) {
         queue.async {
             completion(Result {
                 do {
-                    try self.nativeSession.attachInterface(interfaceID)
+                    try self.nativeSession.attachInterface(interfaceID, recordedAs: identifier)
                 } catch {
                     throw NativeBridgeMapper.coreError(error, defaultCode: .liveSessionControlFailed)
                 }

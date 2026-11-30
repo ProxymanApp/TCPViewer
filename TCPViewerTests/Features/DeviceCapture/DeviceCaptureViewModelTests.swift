@@ -78,8 +78,8 @@ struct DeviceCaptureViewModelTests {
         #expect(delegate.preparedInterfaces == ["rvi0"])
         #expect(model.stage == .starting(Self.phone))
 
-        // The device joined a capture that also reads this Mac's Wi-Fi.
-        model.updateLiveCapture(capturingInterfaceIDs: ["en0", "rvi0"], isCapturing: true)
+        // The device joined a capture that also reads this Mac's Wi-Fi, reported by its capture identifier.
+        model.updateLiveCapture(capturingInterfaceIDs: ["en0", "rvi@UDID-1"], isCapturing: true)
         model.captureDidStart()
         #expect(model.stage == .capturing(Self.phone, interfaceName: "rvi0"))
 
@@ -111,12 +111,12 @@ struct DeviceCaptureViewModelTests {
         model.apply(IOSDeviceInventory(tools: .ready, devices: [Self.phone]))
         model.startCapture()
         model.captureDidStart()
-        model.updateLiveCapture(capturingInterfaceIDs: ["en0", "rvi0"], isCapturing: true)
+        model.updateLiveCapture(capturingInterfaceIDs: ["en0", "rvi@UDID-1"], isCapturing: true)
 
         model.showPackets()
         model.stopCapture()
 
-        #expect(delegate.packetRequests == ["rvi0"])
+        #expect(delegate.packetRequests == [Self.phone.udid])
         #expect(delegate.stopRequests == ["rvi0"])
         #expect(service.stoppedUDIDs == [Self.phone.udid])
         #expect(model.stage == .ready(Self.phone))
@@ -131,6 +131,13 @@ struct DeviceCaptureViewModelTests {
 
         model.selectDevice(udid: tablet.udid)
         #expect(model.stage == .issue(tablet, .osTooOld(version: "25.0")))
+    }
+
+    // devicectl failing says nothing about trust: the guide shows the tool problem instead of Trust This Mac.
+    @Test func failingDevicectlIsItsOwnStage() {
+        let model = makeModel()
+        model.apply(IOSDeviceInventory(tools: .devicectlFailed("license not accepted"), devices: [Self.phone]))
+        #expect(model.stage == .toolsMissing(.devicectlFailed("license not accepted")))
     }
 
     @Test func monitorUpdatesReachThePage() {
@@ -190,7 +197,7 @@ private final class RecordingDelegate: DeviceCaptureViewModelDelegate {
         stopRequests.append(interfaceName)
     }
 
-    func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didRequestPacketsFor interfaceName: String) {
-        packetRequests.append(interfaceName)
+    func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didRequestPacketsFor device: IOSDevice) {
+        packetRequests.append(device.udid)
     }
 }

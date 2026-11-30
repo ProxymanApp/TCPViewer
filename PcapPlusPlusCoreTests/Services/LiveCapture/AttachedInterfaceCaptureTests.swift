@@ -75,17 +75,55 @@ struct AttachedInterfaceCaptureTests {
         try session.stop()
     }
 
+    // rvictl gives the next device the same rvi0: each attach records its own identifier.
+    @Test func attachedPacketsCarryTheIdentifierTheyWereAttachedAs() throws {
+        let backend = PerInterfaceCaptureBackend(linkTypes: ["en0": Libpcap.dltEthernet, "rvi0": Libpcap.dltPKTAP])
+        let session = makeSession(backend: backend)
+        let recorder = SummaryRecorder()
+        session.packetHandler = recorder.append
+        try session.start()
+
+        try session.attachInterface("rvi0", recordedAs: "rvi@DEVICE-A")
+        #expect(session.healthSnapshot.attachedInterfaces == ["rvi@DEVICE-A"])
+        backend.deliver(Self.devicePacket(processName: "Weather"), to: "rvi0")
+        #expect(recorder.waitForCount(1))
+        try session.stop()
+
+        let summary = NativeBridgeMapper.packetSummary(try #require(recorder.summaries.first), source: .live)
+        #expect(summary.interfaceID == "rvi@DEVICE-A")
+        #expect(summary.captureMetadata.interfaceName == "rvi0")
+    }
+
+    // Apple's libpcap can't filter PKTAP handles, so the loop applies the capture filter to the device's frames.
+    @Test func captureFilterAppliesToDeviceFrames() throws {
+        let backend = PerInterfaceCaptureBackend(linkTypes: ["en0": Libpcap.dltEthernet, "rvi0": Libpcap.dltPKTAP])
+        let session = makeSession(backend: backend, captureFilter: "tcp")
+        let recorder = SummaryRecorder()
+        session.packetHandler = recorder.append
+        try session.start()
+        try session.attachInterface("rvi0")
+
+        backend.deliver(Self.devicePacket(processName: "Weather"), to: "rvi0")
+        backend.deliver(PKTAPTestHeader.make(processID: 7, processName: "Safari") + Self.tcpFrame, to: "rvi0")
+        #expect(recorder.waitForCount(1))
+        try session.stop()
+
+        // Only the TCP frame got through: the UDP one was filtered out, not stored.
+        #expect(recorder.summaries.count == 1)
+        #expect(NativeBridgeMapper.packetSummary(try #require(recorder.summaries.first), source: .live).client?.name == "Safari")
+    }
+
     @Test func attachingWithoutARunningCaptureFails() {
         let session = makeSession(backend: PerInterfaceCaptureBackend(linkTypes: [:]))
         #expect(throws: NSError.self) { try session.attachInterface("rvi0") }
     }
 
-    private func makeSession(backend: PerInterfaceCaptureBackend) -> PCPPNativeLiveSession {
+    private func makeSession(backend: PerInterfaceCaptureBackend, captureFilter: String? = nil) -> PCPPNativeLiveSession {
         PCPPNativeLiveSession(
             interfaceIdentifier: "en0",
             options: PCPPNativeCaptureOptionsDescriptor(
                 promiscuousMode: false, snapshotLength: 65_535, kernelBufferSizeBytes: 0, readTimeoutMilliseconds: 50,
-                captureFilterExpression: nil, stopMode: "manual", stopValue: 0, fileWritingMode: "disabled",
+                captureFilterExpression: captureFilter, stopMode: "manual", stopValue: 0, fileWritingMode: "disabled",
                 captureDirectoryURL: nil, fileNameStem: nil, fileFormat: nil, maxFileSizeBytes: 0, ringFileCount: 0
             ),
             captureBackend: backend,
@@ -99,6 +137,8 @@ struct AttachedInterfaceCaptureTests {
         0x45, 0x00, 0x00, 0x1c, 0x00, 0x01, 0x00, 0x00, 0x40, 0x11, 0x00, 0x00, 192, 168, 0, 1, 192, 168, 0, 2,
         0x14, 0xe9, 0x00, 0x35, 0x00, 0x08, 0x00, 0x00,
     ])
+
+    private static let tcpFrame = AttachedInterfaceCaptureTestsFrames.tcpFrame
 
     private static func devicePacket(processName: String) -> Data {
         PKTAPTestHeader.make(innerLinkType: Libpcap.dltEthernet, interfaceName: "en0", flags: PKTAPHeader.directionOutFlag,
