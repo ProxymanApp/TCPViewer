@@ -86,7 +86,7 @@ struct IOSDeviceServiceTests {
         environment.devicectlPath = { nil }
         environment.runTool = { executable, _ in
             ranTools.append(executable)
-            return IOSDeviceToolOutput(status: 0, standardOutput: Data(), standardError: "")
+            return DeviceToolOutput(status: 0, standardOutput: Data(), standardError: "")
         }
 
         let inventory = IOSDeviceService.readInventory(environment: environment)
@@ -104,7 +104,7 @@ struct IOSDeviceServiceTests {
         environment.usbDeviceSerials = { usbSerials }
         environment.runTool = { _, _ in
             devicectlRuns += 1
-            return IOSDeviceToolOutput(status: 0, standardOutput: Self.listing([Self.device(udid: Self.iPhoneUDID, name: "Test iPhone")]),
+            return DeviceToolOutput(status: 0, standardOutput: Self.listing([Self.device(udid: Self.iPhoneUDID, name: "Test iPhone")]),
                                        standardError: "")
         }
 
@@ -130,7 +130,7 @@ struct IOSDeviceServiceTests {
         let known = IOSDevice(udid: Self.iPhoneUDID, name: "Test iPhone", modelName: nil, isIPad: false, osVersion: "27.2",
                               developerMode: .enabled, isPaired: true)
         environment.runTool = { _, _ in
-            IOSDeviceToolOutput(status: 69, standardOutput: Data(), standardError: "You have not agreed to the Xcode license.\nMore")
+            DeviceToolOutput(status: 69, standardOutput: Data(), standardError: "You have not agreed to the Xcode license.\nMore")
         }
 
         let inventory = IOSDeviceService.readInventory(
@@ -148,7 +148,7 @@ struct IOSDeviceServiceTests {
         var environment = Self.environment(usbSerials: [])
         environment.runTool = { _, _ in
             devicectlRuns += 1
-            return IOSDeviceToolOutput(status: 0, standardOutput: Data(), standardError: "")
+            return DeviceToolOutput(status: 0, standardOutput: Data(), standardError: "")
         }
         let inventory = IOSDeviceService.readInventory(environment: environment)
         #expect(inventory.devices.isEmpty)
@@ -166,7 +166,7 @@ struct IOSDeviceServiceTests {
         var environment = Self.environment(usbSerials: [])
         environment.runTool = { _, arguments in
             #expect(arguments == ["-s", Self.iPhoneUDID])
-            return IOSDeviceToolOutput(status: 0, standardOutput: Data("Starting device \(Self.iPhoneUDID) [SUCCEEDED] with interface rvi0".utf8),
+            return DeviceToolOutput(status: 0, standardOutput: Data("Starting device \(Self.iPhoneUDID) [SUCCEEDED] with interface rvi0".utf8),
                                        standardError: "")
         }
         environment.interfaceExists = { $0 == "rvi0" }
@@ -181,7 +181,7 @@ struct IOSDeviceServiceTests {
         var environment = Self.environment(usbSerials: [])
         environment.runTool = { _, arguments in
             runs.append(arguments)
-            return IOSDeviceToolOutput(status: 0, standardOutput: Data("Starting device X [SUCCEEDED] with interface rvi0".utf8), standardError: "")
+            return DeviceToolOutput(status: 0, standardOutput: Data("Starting device X [SUCCEEDED] with interface rvi0".utf8), standardError: "")
         }
         environment.interfaceExists = { $0 == "rvi0" }
         let service = IOSDeviceService(environment: environment, callbackQueue: DispatchQueue(label: "IOSDeviceServiceTests.reuse"))
@@ -199,7 +199,7 @@ struct IOSDeviceServiceTests {
         environment.remoteInterfaceNames = { Set((0..<remaining.value).map { "rvi\($0)" }) }
         environment.runTool = { _, _ in
             remaining.set(max(0, remaining.value - 1))
-            return IOSDeviceToolOutput(status: 0, standardOutput: Data("[SUCCEEDED]".utf8), standardError: "")
+            return DeviceToolOutput(status: 0, standardOutput: Data("[SUCCEEDED]".utf8), standardError: "")
         }
 
         IOSDeviceService.clearInterfaces(udid: Self.iPhoneUDID, environment: environment)
@@ -208,7 +208,7 @@ struct IOSDeviceServiceTests {
 
     @Test func startExplainsWhatToDoWhenRVICtlFails() throws {
         var environment = Self.environment(usbSerials: [])
-        environment.runTool = { _, _ in IOSDeviceToolOutput(status: 0, standardOutput: Data(), standardError: "") }
+        environment.runTool = { _, _ in DeviceToolOutput(status: 0, standardOutput: Data(), standardError: "") }
 
         let result = try Self.start(with: environment)
         guard case .failure(let error) = result else {
@@ -241,7 +241,7 @@ struct IOSDeviceServiceTests {
         IOSDeviceToolEnvironment(
             usbDeviceSerials: { usbSerials },
             devicectlPath: { "/usr/bin/true" },
-            runTool: { _, _ in IOSDeviceToolOutput(status: 0, standardOutput: listing([]), standardError: "") },
+            runTool: { _, _ in DeviceToolOutput(status: 0, standardOutput: listing([]), standardError: "") },
             isExecutable: { _ in true },
             interfaceExists: { _ in false },
             remoteInterfaceNames: { [] }

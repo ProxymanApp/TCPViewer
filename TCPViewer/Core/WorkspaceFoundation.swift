@@ -1731,11 +1731,33 @@ final class TCPViewerWorkspaceController {
     /// Adds an interface (a USB iPhone's rviN) to the running capture, its packets identified as `identifier`;
     /// completes on the main queue.
     func attachLiveInterface(_ interfaceID: String, recordedAs identifier: String, completion: @escaping (TCPViewerCoreError?) -> Void) {
+        attachToLiveSession(interfaceID, completion: completion) { session, done in
+            session.attachInterface(interfaceID, recordedAs: identifier, completion: done)
+        }
+    }
+
+    /// Adds another program's pcap output (an Android device's tcpdump through adb) to the running capture as
+    /// `interfaceID`; the capture owns `fileHandle` and closes it. Completes on the main queue.
+    func attachLivePacketStream(_ interfaceID: String, fileHandle: FileHandle, completion: @escaping (TCPViewerCoreError?) -> Void) {
+        attachToLiveSession(interfaceID, completion: { error in
+            if error != nil { try? fileHandle.close() }
+            completion(error)
+        }) { session, done in
+            session.attachPacketStream(interfaceID, fileHandle: fileHandle, completion: done)
+        }
+    }
+
+    // Both attaches need a running capture and report the core's error the same way.
+    private func attachToLiveSession(
+        _ interfaceID: String,
+        completion: @escaping (TCPViewerCoreError?) -> Void,
+        attach: (any LiveCaptureSessionProviding, @escaping TCPViewerVoidCompletion) -> Void
+    ) {
         guard let liveSession, snapshot.sessionState.canStop else {
             completion(TCPViewerCoreError(code: .liveSessionControlFailed, message: "Start a capture before adding \(interfaceID)."))
             return
         }
-        liveSession.attachInterface(interfaceID, recordedAs: identifier) { [weak self] result in
+        attach(liveSession) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 switch result {

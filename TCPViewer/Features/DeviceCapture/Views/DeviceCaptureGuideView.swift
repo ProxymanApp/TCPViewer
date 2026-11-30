@@ -7,11 +7,20 @@
 
 import SwiftUI
 
-/// What the Device page draws; rebuilt by `DeviceCaptureViewController` whenever the view model changes.
+/// Which guide the Device page shows.
+enum DeviceCapturePlatform: Equatable {
+    case apple
+    case android
+}
+
+/// What the Device page draws; rebuilt by `DeviceCaptureViewController` whenever a view model changes.
 struct DeviceCaptureGuideModel: Equatable {
+    var platform: DeviceCapturePlatform = .apple
     var stage: DeviceCaptureStage
     var devices: [IOSDevice]
     var selectedUDID: String?
+    var androidStage: AndroidCaptureStage = .loading
+    var androidDevices: [AndroidDevice] = []
 
     static let loading = DeviceCaptureGuideModel(stage: .loading, devices: [], selectedUDID: nil)
 }
@@ -25,10 +34,12 @@ struct DeviceCaptureGuideActions {
     var selectDevice: (String) -> Void = { _ in }
     var openXcode: () -> Void = {}
     var downloadXcode: () -> Void = {}
+    var downloadPlatformTools: () -> Void = {}
 }
 
 /// iPhone ─ USB ─ this Mac, then what to do next: plug it in, trust this Mac, turn on Developer Mode (a checklist
 /// that stays through the restart it takes), and capture. Ported from Device MCP's connection guide.
+/// The Android guide draws the same picture: USB debugging, Allow, root, then capture.
 struct DeviceCaptureGuideView: View {
     let model: DeviceCaptureGuideModel
     let actions: DeviceCaptureGuideActions
@@ -53,6 +64,11 @@ struct DeviceCaptureGuideView: View {
     @State private var loopToken = 0
 
     private var stage: DeviceCaptureStage { model.stage }
+    private var isAndroid: Bool { model.platform == .android }
+    /// Where the active guide is: the picture follows it.
+    private var phase: GuidePhase { isAndroid ? model.androidStage.guidePhase : stage.guidePhase }
+    private var deviceName: String? { isAndroid ? model.androidStage.device?.name : stage.device?.name }
+    private var deviceCount: Int { isAndroid ? model.androidDevices.count : model.devices.count }
 
     var body: some View {
         GeometryReader { geo in
@@ -61,7 +77,7 @@ struct DeviceCaptureGuideView: View {
             // Scrolls in a window too short for the checklist, instead of cutting off its buttons.
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    if model.devices.count > 1 {
+                    if deviceCount > 1 {
                         devicePicker
                             .padding(.bottom, 28)
                     }
@@ -88,11 +104,17 @@ struct DeviceCaptureGuideView: View {
                                         .animation(.easeOut(duration: 0.35).delay(reduceMotion ? 0 : 0.6)),
                                     removal: .opacity.animation(.easeIn(duration: 0.15))))
                         } else {
-                            DeviceCaptureCaption(stage: stage, actions: actions)
-                                .frame(maxWidth: 420)
-                                .padding(.top, 20)
-                                .transition(.asymmetric(insertion: .opacity.animation(.easeInOut(duration: 0.3).delay(0.2)),
-                                                        removal: .opacity.animation(.easeIn(duration: 0.15))))
+                            Group {
+                                if isAndroid {
+                                    AndroidCaptureCaption(stage: model.androidStage, actions: actions)
+                                } else {
+                                    DeviceCaptureCaption(stage: stage, actions: actions)
+                                }
+                            }
+                            .frame(maxWidth: 420)
+                            .padding(.top, 20)
+                            .transition(.asymmetric(insertion: .opacity.animation(.easeInOut(duration: 0.3).delay(0.2)),
+                                                    removal: .opacity.animation(.easeIn(duration: 0.15))))
                         }
                     }
                     .padding(.top, Fit.belowRow * scale)
@@ -109,11 +131,11 @@ struct DeviceCaptureGuideView: View {
         .clipped()
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
-            followPhase(stage.guidePhase)
+            followPhase(phase)
             if let pinnedStep { step = pinnedStep }
             restLoops()
         }
-        .onChange(of: stage.guidePhase) { _, target in followPhase(target) }
+        .onChange(of: phase) { _, target in followPhase(target) }
         .onChange(of: pinnedStep) { _, pinned in
             if let pinned { step = pinned }
         }
@@ -123,7 +145,7 @@ struct DeviceCaptureGuideView: View {
             // Removed under the pointer, the checklist never hears it leave.
             hovering = false
         }
-        .onChange(of: stage.device?.udid) {
+        .onChange(of: isAndroid ? model.androidStage.device?.serial : stage.device?.udid) {
             step = pinnedStep ?? 0
         }
         // Walks through the steps until the device restarts; after that only the last one is left.
@@ -180,11 +202,17 @@ struct DeviceCaptureGuideView: View {
 
     private var devicePicker: some View {
         Menu {
-            ForEach(model.devices, id: \.udid) { device in
-                Button(device.name) { actions.selectDevice(device.udid) }
+            if isAndroid {
+                ForEach(model.androidDevices, id: \.serial) { device in
+                    Button(device.name) { actions.selectDevice(device.serial) }
+                }
+            } else {
+                ForEach(model.devices, id: \.udid) { device in
+                    Button(device.name) { actions.selectDevice(device.udid) }
+                }
             }
         } label: {
-            Label(stage.device?.name ?? "Choose a Device", systemImage: "iphone")
+            Label(deviceName ?? "Choose a Device", systemImage: isAndroid ? "smartphone" : "iphone")
         }
         .menuStyle(.button)
         .fixedSize()
@@ -215,7 +243,8 @@ struct DeviceCaptureGuideView: View {
     }
 
     private var phoneNode: some View {
-        PhoneArt(isIPad: stage.device?.isIPad ?? false, attention: shown == .guide || stage.needsAttention) {
+        PhoneArt(isIPad: !isAndroid && stage.device?.isIPad == true, isAndroid: isAndroid,
+                 attention: shown == .guide || (isAndroid ? model.androidStage.needsAttention : stage.needsAttention)) {
             PhoneScreen(glyph: screenGlyph, lead: opening ? 0.6 : 0)
         }
         .overlay(alignment: .topTrailing) {
@@ -241,7 +270,7 @@ struct DeviceCaptureGuideView: View {
         }
         .overlay(alignment: .bottom) { PortRipple(trigger: plugs) }
         .overlay(alignment: .top) {
-            Text(stage.device?.name ?? "iPhone or iPad")
+            Text(deviceName ?? (isAndroid ? "Android device" : "iPhone or iPad"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -294,7 +323,7 @@ struct DeviceCaptureGuideView: View {
         switch shown {
         case .waiting: false
         case .guide: !isRestarting
-        case .connected: stage.isTrustedAndSupported
+        case .connected: isAndroid ? model.androidStage.isLinkUp : stage.isTrustedAndSupported
         case .capturing: true
         }
     }
@@ -303,13 +332,20 @@ struct DeviceCaptureGuideView: View {
         switch shown {
         case .waiting: .invite
         case .capturing: .data
-        case .connected: if case .starting = stage { .data } else { .none }
+        case .connected: isStarting ? .data : .none
         case .guide: .none
         }
     }
 
+    private var isStarting: Bool {
+        if isAndroid { if case .starting = model.androidStage { return true } else { return false } }
+        if case .starting = stage { return true }
+        return false
+    }
+
     private var screenGlyph: PhoneScreen.Glyph {
-        switch stage {
+        if isAndroid { return model.androidStage.screenGlyph }
+        return switch stage {
         case .loading, .waiting, .toolsMissing: .clock
         case .issue(_, .notTrusted): .trust
         case .issue(_, .osTooOld): .update
@@ -345,6 +381,41 @@ private extension DeviceCaptureStage {
 
     var isTrustedAndSupported: Bool {
         if case .issue = self { false } else { true }
+    }
+}
+
+private extension AndroidCaptureStage {
+    var guidePhase: GuidePhase {
+        switch self {
+        case .loading, .adbMissing, .waiting: .waiting
+        case .issue, .ready, .starting, .failed: .connected
+        case .capturing: .capturing
+        }
+    }
+
+    var needsAttention: Bool {
+        if case .issue = self { true } else { false }
+    }
+
+    /// adb reaches the device: the line fills even when root or the cable is still missing.
+    var isLinkUp: Bool {
+        switch self {
+        case .issue(_, .unauthorized), .issue(_, .offline), .issue(_, .unavailable): false
+        default: true
+        }
+    }
+
+    var screenGlyph: PhoneScreen.Glyph {
+        switch self {
+        case .loading, .adbMissing, .waiting: .clock
+        case .issue(_, .unauthorized): .allow
+        case .issue(_, .offline), .issue(_, .unavailable), .issue(_, .wireless): .failed
+        case .issue(_, .needsRoot): .root
+        case .ready: .connected
+        case .starting: .connecting
+        case .capturing: .capturing
+        case .failed: .failed
+        }
     }
 }
 
@@ -384,10 +455,14 @@ private enum GuideColor {
 
 // MARK: - Caption
 
-/// Under the picture when the checklist isn't up: what's going on, and the button for what's next.
-private struct DeviceCaptureCaption: View {
-    let stage: DeviceCaptureStage
-    let actions: DeviceCaptureGuideActions
+/// A caption's layout, shared by the iPhone and Android guides: what's going on, the next step's buttons,
+/// a footnote, and a spinner while waiting on the device.
+struct GuideCaption<Buttons: View>: View {
+    var title: String
+    var detail: String?
+    var footnote: String? = nil
+    var waitingLabel: String?
+    @ViewBuilder var buttons: Buttons
 
     var body: some View {
         VStack(spacing: 8) {
@@ -410,9 +485,25 @@ private struct DeviceCaptureCaption: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
             }
+            if let footnote {
+                Text(footnote)
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 10)
+            }
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Under the picture when the checklist isn't up: what's going on, and the button for what's next.
+private struct DeviceCaptureCaption: View {
+    let stage: DeviceCaptureStage
+    let actions: DeviceCaptureGuideActions
+
+    var body: some View {
+        GuideCaption(title: title, detail: detail, waitingLabel: waitingLabel) { buttons }
     }
 
     private var title: String {
@@ -579,6 +670,7 @@ private struct FlowingDots: View {
 private struct PhoneArt<Screen: View>: View {
     static var height: CGFloat { 120 }
     var isIPad: Bool
+    var isAndroid = false
     /// Something to do on the device: an orange outline.
     var attention: Bool
     @ViewBuilder var screen: Screen
@@ -597,6 +689,8 @@ private struct PhoneArt<Screen: View>: View {
                 .padding(3)
             if isIPad {
                 Circle().fill(GuideColor.outline).frame(width: 4, height: 4).padding(.top, 7)
+            } else if isAndroid {
+                Circle().fill(.black).frame(width: 6, height: 6).padding(.top, 8)
             } else {
                 Capsule().fill(.black).frame(width: 18, height: 5).padding(.top, 8)
             }
@@ -847,6 +941,8 @@ private struct DeveloperModeBadge: View {
 private struct PhoneScreen: View {
     enum Glyph: Hashable {
         case clock, trust, update, connecting, step(Int), restarting, connected, capturing, failed
+        /// Android: allow USB debugging, and root.
+        case allow, root
     }
 
     var glyph: Glyph
@@ -878,6 +974,10 @@ private struct PhoneScreen: View {
             labeled("Trust") { tile(Image(systemName: "lock.shield.fill")) }
         case .update:
             labeled("Update") { tile(Image(systemName: "arrow.down.circle.fill")) }
+        case .allow:
+            labeled("Allow") { tile(Image(systemName: "checkmark.shield.fill")) }
+        case .root:
+            labeled("Root") { tile(Image(systemName: "number")) }
         case .connecting:
             ProgressView().controlSize(.small)
         case .step(0):

@@ -137,6 +137,10 @@ public final class NativeLiveCaptureSession: LiveCaptureSessionProviding, @unche
         state.attachInterface(interfaceID, recordedAs: identifier, completion: completion)
     }
 
+    public func attachPacketStream(_ interfaceID: String, fileHandle: FileHandle, completion: @escaping TCPViewerVoidCompletion) {
+        state.attachPacketStream(interfaceID, fileHandle: fileHandle, completion: completion)
+    }
+
     public func detachInterface(_ interfaceID: String, completion: @escaping TCPViewerVoidCompletion) {
         state.detachInterface(interfaceID, completion: completion)
     }
@@ -516,6 +520,18 @@ private final class NativeLiveCaptureSessionState: @unchecked Sendable {
             completion(Result {
                 do {
                     try self.nativeSession.attachInterface(interfaceID, recordedAs: identifier)
+                } catch {
+                    throw NativeBridgeMapper.coreError(error, defaultCode: .liveSessionControlFailed)
+                }
+            })
+        }
+    }
+
+    func attachPacketStream(_ interfaceID: String, fileHandle: FileHandle, completion: @escaping TCPViewerVoidCompletion) {
+        queue.async {
+            completion(Result {
+                do {
+                    try self.nativeSession.attachPacketStream(interfaceID, fileHandle: fileHandle)
                 } catch {
                     throw NativeBridgeMapper.coreError(error, defaultCode: .liveSessionControlFailed)
                 }

@@ -118,6 +118,58 @@ struct AttachedInterfaceCaptureTests {
         #expect(throws: NSError.self) { try session.attachInterface("rvi0") }
     }
 
+    // An Android device's tcpdump arrives as a pcap stream (LINUX_SLL2) and leaves when adb closes it.
+    @Test func packetStreamJoinsTheCaptureAndLeavesWhenItEnds() throws {
+        let backend = PerInterfaceCaptureBackend(linkTypes: ["en0": Libpcap.dltEthernet])
+        let session = makeSession(backend: backend)
+        let recorder = SummaryRecorder()
+        session.packetHandler = recorder.append
+        try session.start()
+
+        let pipe = Pipe()
+        try session.attachPacketStream("adb:emulator-5554", fileHandle: pipe.fileHandleForReading)
+        #expect(session.healthSnapshot.attachedInterfaces == ["adb:emulator-5554"])
+        try pipe.fileHandleForWriting.write(contentsOf: PcapStreamTestData.fileHeader(linkType: Libpcap.linktypeLinuxSLL2))
+        try pipe.fileHandleForWriting.write(contentsOf: PcapStreamTestData.record(Self.sll2Packet))
+        #expect(recorder.waitForCount(1))
+        let device = NativeBridgeMapper.packetSummary(try #require(recorder.summaries.first), source: .live)
+        #expect(device.interfaceID == "adb:emulator-5554")
+        #expect(device.endpoints.source.address == "192.168.0.1")
+        #expect(device.endpoints.destination.port == 53)
+
+        try pipe.fileHandleForWriting.close()
+        #expect(waitUntil { session.healthSnapshot.attachedInterfaces.isEmpty })
+        backend.deliver(Self.ethernetFrame, to: "en0")
+        #expect(recorder.waitForCount(2))
+        try session.stop()
+    }
+
+    // Detaching must not wait for the device to send anything: an idle stream's reads time out.
+    @Test func detachingAnIdlePacketStreamReturns() throws {
+        let session = makeSession(backend: PerInterfaceCaptureBackend(linkTypes: ["en0": Libpcap.dltEthernet]))
+        try session.start()
+        let pipe = Pipe()
+        try session.attachPacketStream("adb:emulator-5554", fileHandle: pipe.fileHandleForReading)
+
+        session.detachInterface("adb:emulator-5554")
+        #expect(session.healthSnapshot.attachedInterfaces.isEmpty)
+        try session.stop()
+    }
+
+    @Test func packetStreamWithoutARunningCaptureFails() {
+        let session = makeSession(backend: PerInterfaceCaptureBackend(linkTypes: [:]))
+        #expect(throws: NSError.self) { try session.attachPacketStream("adb:emulator-5554", fileHandle: Pipe().fileHandleForReading) }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(2)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return true
+    }
+
     private func makeSession(backend: PerInterfaceCaptureBackend, captureFilter: String? = nil) -> PCPPNativeLiveSession {
         PCPPNativeLiveSession(
             interfaceIdentifier: "en0",
@@ -139,6 +191,11 @@ struct AttachedInterfaceCaptureTests {
     ])
 
     private static let tcpFrame = AttachedInterfaceCaptureTestsFrames.tcpFrame
+    // A Linux cooked v2 header (IPv4, interface 3, outgoing) before the same IPv4 + UDP packet.
+    private static let sll2Packet = Data([
+        0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x04, 0x06,
+        0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0x00, 0x00,
+    ]) + ethernetFrame.dropFirst(14)
 
     private static func devicePacket(processName: String) -> Data {
         PKTAPTestHeader.make(innerLinkType: Libpcap.dltEthernet, interfaceName: "en0", flags: PKTAPHeader.directionOutFlag,

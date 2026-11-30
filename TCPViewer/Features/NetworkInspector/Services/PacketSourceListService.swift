@@ -60,15 +60,31 @@ enum PacketSourceListSelection: Hashable, Sendable {
     }
 }
 
-/// A USB iPhone or iPad as the sidebar names it.
+/// A plugged-in device as the sidebar names it: a USB iPhone or iPad, or an Android device or emulator.
 struct PacketSourceDevice: Equatable, Sendable {
-    let udid: String
+    enum Kind: Equatable, Sendable {
+        case iPhone, iPad, android
+
+        var systemImageName: String {
+            switch self {
+            case .iPhone: "iphone"
+            case .iPad: "ipad"
+            case .android: "smartphone"
+            }
+        }
+    }
+
+    /// The iPhone's UDID or the Android device's adb serial.
+    let id: String
     let name: String
-    let isIPad: Bool
+    let kind: Kind
 
     /// The interface ID this device's packets are recorded under. rvictl hands the next device the same rvi0
-    /// once the last one stops, so packets are keyed by device, not by interface name.
-    var captureIdentifier: String { Self.captureIdentifier(udid: udid) }
+    /// once the last one stops, so an iPhone's packets are keyed by device, not by interface name; an Android
+    /// device's adb stream is already its own (`adb:<serial>`).
+    var captureIdentifier: String {
+        kind == .android ? AndroidDevice.interfaceID(serial: id) : Self.captureIdentifier(udid: id)
+    }
 
     static func captureIdentifier(udid: String) -> String { "rvi@\(udid)" }
 }
@@ -92,7 +108,7 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
     let selection: PacketSourceListSelection?
     let workspaceMode: NetworkInspectorWorkspaceMode?
     /// Set on a plugged-in device's row before it has traffic: selecting it opens that device's Device page.
-    let deviceUDID: String?
+    let deviceID: String?
     let children: [PacketSourceListItem]
 
     init(
@@ -104,7 +120,7 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
         kind: PacketSourceListItemKind,
         selection: PacketSourceListSelection?,
         workspaceMode: NetworkInspectorWorkspaceMode? = nil,
-        deviceUDID: String? = nil,
+        deviceID: String? = nil,
         children: [PacketSourceListItem]
     ) {
         self.id = id
@@ -115,7 +131,7 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
         self.kind = kind
         self.selection = selection
         self.workspaceMode = workspaceMode
-        self.deviceUDID = deviceUDID
+        self.deviceID = deviceID
         self.children = children
     }
 
@@ -551,9 +567,9 @@ enum PacketSourceListClassifier {
         }
     }
 
-    /// Packets captured from a USB iPhone or iPad arrive on its rvi interface.
+    /// Packets captured from a device arrive on its own interface: an iPhone's rvi one, an Android device's adb stream.
     static func deviceInterfaceID(for packet: PacketSummary) -> String? {
-        guard let interfaceID = packet.interfaceID, interfaceID.hasPrefix("rvi") else { return nil }
+        guard let interfaceID = packet.interfaceID, DeviceCaptureInterface.isDevice(interfaceID) else { return nil }
         return interfaceID
     }
 
@@ -1023,18 +1039,19 @@ final class PacketSourceListService {
         var rows: [PacketSourceListTreeBuilder.DeviceRow] = []
         var shownInterfaces = Set<String>()
         for device in pluggedDevices {
-            let interfaceID = deviceOrder.last { devicesByInterface[$0]?.udid == device.udid }
-                ?? devicesByInterface.first { $0.value.udid == device.udid }?.key
+            let interfaceID = deviceOrder.last { devicesByInterface[$0]?.id == device.id }
+                ?? devicesByInterface.first { $0.value.id == device.id }?.key
             if let interfaceID { shownInterfaces.insert(interfaceID) }
             rows.append(PacketSourceListTreeBuilder.DeviceRow(
-                id: device.udid, name: device.name, isIPad: device.isIPad,
+                id: device.id, name: device.name, kind: device.kind,
                 interfaceID: interfaceID, traffic: interfaceID.flatMap { deviceBuckets[$0]?.traffic }
             ))
         }
         for interfaceID in deviceOrder where !shownInterfaces.contains(interfaceID) {
             let device = devicesByInterface[interfaceID]
             rows.append(PacketSourceListTreeBuilder.DeviceRow(
-                id: "interface:\(interfaceID)", name: device?.name ?? "iPhone or iPad (\(interfaceID))", isIPad: device?.isIPad ?? false,
+                id: "interface:\(interfaceID)", name: device?.name ?? DeviceCaptureInterface.placeholderName(interfaceID),
+                kind: device?.kind ?? (interfaceID.hasPrefix(AndroidDevice.interfaceIDPrefix) ? .android : .iPhone),
                 interfaceID: interfaceID, traffic: deviceBuckets[interfaceID]?.traffic
             ))
         }
@@ -1375,10 +1392,10 @@ enum PacketSourceListTreeBuilder {
 
     /// One row under Devices: a device that's plugged in, captured, or both.
     struct DeviceRow: Equatable, Sendable {
-        /// The UDID, or `interface:rviN` for a captured device that has left.
+        /// The UDID or adb serial, or `interface:<id>` for a captured device that has left.
         let id: String
         let name: String
-        let isIPad: Bool
+        let kind: PacketSourceDevice.Kind
         let interfaceID: String?
         let traffic: ScopedTrafficBucket?
     }
@@ -1714,11 +1731,11 @@ enum PacketSourceListTreeBuilder {
     private static func makeDeviceItems(_ devices: [DeviceRow]) -> [PacketSourceListItem] {
         devices.map { device in
             let idPrefix = "device:\(device.id)"
-            let systemImageName = device.isIPad ? "ipad" : "iphone"
+            let systemImageName = device.kind.systemImageName
             guard let interfaceID = device.interfaceID, let traffic = device.traffic, traffic.packetCount > 0 else {
                 return PacketSourceListItem(
                     id: idPrefix, title: device.name, systemImageName: systemImageName, iconFilePath: nil, count: nil,
-                    kind: .favorite, selection: nil, workspaceMode: .device, deviceUDID: device.id, children: []
+                    kind: .favorite, selection: nil, workspaceMode: .device, deviceID: device.id, children: []
                 )
             }
             return PacketSourceListItem(

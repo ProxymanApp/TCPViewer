@@ -77,7 +77,7 @@ enum NetworkInspectorWorkspaceMode: String, CaseIterable, Identifiable, Sendable
         case .errors:
             "Error triage is prepared for a future diagnostics view."
         case .device:
-            "Connect an iPhone or iPad to capture its traffic."
+            "Connect an iPhone, iPad or Android device to capture its traffic."
         }
     }
 }
@@ -234,7 +234,7 @@ struct PacketTableRow: Identifiable, Sendable, Hashable {
     let domainName: String?
     let clientIconFilePath: String?
     let hasClient: Bool
-    /// The USB device's rvi interface for a packet captured from an iPhone or iPad.
+    /// The device's interface for a packet captured from an iPhone, iPad or Android device.
     let deviceInterfaceID: String?
     let followStreamProtocol: FollowStreamProtocol?
     var canFollowStream: Bool { followStreamProtocol != nil }
@@ -304,7 +304,7 @@ struct PacketTableRow: Identifiable, Sendable, Hashable {
         self.domainText = (packet.domainName ?? "-").tcpviewerNativeCopy
         self.clientText = (packet.client?.displayName ?? "-").tcpviewerNativeCopy
         // A file can come from anywhere; only a live capture's own interfaces are this Mac.
-        self.deviceText = deviceInterfaceID.map { "iPhone or iPad (\($0))" } ?? (packet.source == .live ? "This Mac" : "-")
+        self.deviceText = deviceInterfaceID.map(DeviceCaptureInterface.placeholderName) ?? (packet.source == .live ? "This Mac" : "-")
         self.protocolText = NetworkInspectorFormatters.protocolLabel(for: packet).tcpviewerNativeCopy
         self.streamIDText = packet.streamID.map(String.init) ?? "-"
         self.directionText = NetworkInspectorFormatters.directionLabel(packet.direction)
