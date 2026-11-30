@@ -13,6 +13,8 @@ import Testing
 struct AndroidCaptureViewModelTests {
     private static let emulator = AndroidDevice(serial: "emulator-5554", connectionState: .ready, isUSB: false,
                                                 name: "Pixel 10 Pro 2", model: nil, osVersion: "16", rootAccess: .su)
+    private static let phone = IOSDevice(udid: "UDID-1", name: "Test iPhone", modelName: "iPhone 17", isIPad: false,
+                                         osVersion: "27.2", developerMode: .enabled, isPaired: true)
 
     @Test func missingADBComesFirstThenWaitingThenReady() {
         let model = makeModel()
@@ -45,7 +47,7 @@ struct AndroidCaptureViewModelTests {
         let process = service.complete()
         #expect(delegate.preparedInterfaceIDs == ["adb:emulator-5554"])
 
-        model.captureDidStart()
+        model.captureDidStart(serial: "emulator-5554")
         // A snapshot from before the attach doesn't list the stream yet: it keeps running.
         model.updateLiveCapture(capturingInterfaceIDs: ["en0"], isCapturing: true)
         #expect(process.stopCount == 0)
@@ -65,7 +67,7 @@ struct AndroidCaptureViewModelTests {
         model.apply(AndroidDeviceInventory(tools: .ready, devices: [Self.emulator]))
         model.startCapture()
         let process = service.complete()
-        model.captureDidStart()
+        model.captureDidStart(serial: "emulator-5554")
         model.updateLiveCapture(capturingInterfaceIDs: ["en0", "adb:emulator-5554"], isCapturing: true)
 
         model.updateLiveCapture(capturingInterfaceIDs: ["en0"], isCapturing: false)
@@ -79,7 +81,7 @@ struct AndroidCaptureViewModelTests {
         model.apply(AndroidDeviceInventory(tools: .ready, devices: [Self.emulator]))
         model.startCapture()
         _ = service.complete()
-        model.captureDidStart()
+        model.captureDidStart(serial: "emulator-5554")
 
         service.end("tcpdump: any: You don't have permission to capture on that device")
         #expect(model.stage == .failed(Self.emulator, message: "tcpdump: any: You don't have permission to capture on that device"))
@@ -92,6 +94,50 @@ struct AndroidCaptureViewModelTests {
         model.startCapture()
         service.fail("Pixel 10 Pro 2 has no tcpdump, which TCP Viewer needs to capture its traffic.")
         #expect(model.stage == .failed(Self.emulator, message: "Pixel 10 Pro 2 has no tcpdump, which TCP Viewer needs to capture its traffic."))
+    }
+
+    // A failure reported for another device never stops this one's running capture.
+    @Test func aResultForAnotherDeviceLeavesThisCaptureAlone() {
+        let service = FakeAndroidService()
+        let model = makeModel(service: service)
+        model.apply(AndroidDeviceInventory(tools: .ready, devices: [Self.emulator]))
+        model.startCapture()
+        let process = service.complete()
+        model.captureDidStart(serial: "emulator-5554")
+        model.updateLiveCapture(capturingInterfaceIDs: ["en0", "adb:emulator-5554"], isCapturing: true)
+
+        model.captureDidFail(serial: "R58M123ABC", message: "Start a capture before adding adb:R58M123ABC.")
+        model.captureDidStart(serial: "R58M123ABC")
+        #expect(process.stopCount == 0)
+        #expect(model.stage == .capturing(Self.emulator, interfaceID: "adb:emulator-5554"))
+    }
+
+    // An iPhone's and an Android device's starts can overlap: each result reaches its own guide.
+    @MainActor @Test func overlappingStartsReachTheirOwnGuides() {
+        let center = NotificationCenter()
+        let iPhoneService = FakeIOSService()
+        let iPhoneModel = DeviceCaptureViewModel(monitor: IOSDeviceMonitor(service: iPhoneService, notificationCenter: center),
+                                                 service: iPhoneService, notificationCenter: center)
+        let androidService = FakeAndroidService()
+        let androidModel = AndroidCaptureViewModel(monitor: AndroidDeviceMonitor(service: androidService, notificationCenter: center),
+                                                   service: androidService, notificationCenter: center)
+        let controller = DeviceCaptureViewController(viewModel: iPhoneModel, androidViewModel: androidModel)
+        iPhoneModel.apply(IOSDeviceInventory(tools: .ready, devices: [Self.phone]))
+        androidModel.apply(AndroidDeviceInventory(tools: .ready, devices: [Self.emulator]))
+
+        iPhoneModel.startCapture()
+        androidModel.startCapture()
+        let process = androidService.complete()
+        #expect(iPhoneModel.stage == .starting(Self.phone))
+
+        controller.captureDidStart(for: PacketSourceDevice(Self.phone))
+        #expect(iPhoneModel.stage == .ready(Self.phone))
+        #expect(androidModel.stage == .starting(Self.emulator))
+
+        controller.captureDidFail(for: PacketSourceDevice(Self.emulator), message: "This Mac's capture didn't start.")
+        #expect(androidModel.stage == .failed(Self.emulator, message: "This Mac's capture didn't start."))
+        #expect(iPhoneModel.stage == .ready(Self.phone))
+        #expect(process.stopCount == 1)
     }
 
     @Test func sidebarSerialsAreRecognised() {
@@ -133,6 +179,17 @@ private final class FakeAndroidService: AndroidDeviceServicing {
     func end(_ message: String) {
         onEnd?(message)
     }
+}
+
+/// Hands out rvi0 at once, so the iPhone's start waits only for the app's result.
+private final class FakeIOSService: IOSDeviceServicing {
+    func refresh(previous: IOSDeviceInventory?, includeDetails: Bool, completion: @escaping (IOSDeviceInventory) -> Void) {}
+
+    func startRemoteInterface(for device: IOSDevice, completion: @escaping (Result<String, IOSDeviceServiceError>) -> Void) {
+        completion(.success("rvi0"))
+    }
+
+    func stopRemoteInterface(udid: String) {}
 }
 
 private final class StopCounter {

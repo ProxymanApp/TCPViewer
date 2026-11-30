@@ -1670,11 +1670,11 @@ extension TCPViewerRootViewController: CaptureOverviewViewControllerDelegate, De
     // The device's packets are what the user came for; its Device page keeps the capture controls.
     private func finishDeviceCapture(_ device: PacketSourceDevice, error: TCPViewerCoreError?, controller: DeviceCaptureViewController?) {
         guard let error else {
-            controller?.captureDidStart()
+            controller?.captureDidStart(for: device)
             viewModel.showDevicePackets(device)
             return
         }
-        controller?.captureDidFail(message: error.message)
+        controller?.captureDidFail(for: device, message: error.message)
     }
 
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestStopCaptureOn interfaceName: String) {

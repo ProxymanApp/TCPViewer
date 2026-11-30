@@ -109,6 +109,8 @@ final class PcapStreamPacketSource: PCPPNativeLivePacketSource {
     }
 
     var linkLayerType: Int32 { parser.linkLayerType ?? Libpcap.dltEthernet }
+    /// tcpdump on the device captures everything; the session's capture filter runs in its loop.
+    var isKernelFiltered: Bool { false }
 
     // A buffered packet first; otherwise wait for bytes, and report a packet only once a whole one is in.
     func read() -> LibpcapPacketReadResult {

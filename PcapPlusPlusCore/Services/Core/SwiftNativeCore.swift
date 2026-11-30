@@ -731,6 +731,8 @@ private struct LibpcapLiveCaptureBackend: PCPPNativeLiveCaptureBackend {
 protocol PCPPNativeLivePacketSource: AnyObject {
     /// The link type of the packets `read` returns; a pcap stream learns it from its file header.
     var linkLayerType: Int32 { get }
+    /// The capture filter already ran in the kernel; otherwise the loop applies it to each frame.
+    var isKernelFiltered: Bool { get }
     func read() -> LibpcapPacketReadResult
     /// Asks a blocked `read` to return soon; safe from any thread.
     func interrupt()
@@ -749,6 +751,9 @@ private final class LibpcapPacketSource: PCPPNativeLivePacketSource {
         self.linkLayerType = backend.dataLink(for: handle)
         self.backend = backend
     }
+
+    // Apple's libpcap can't put a filter on a PKTAP handle (an iPhone's rvi interface).
+    var isKernelFiltered: Bool { !Libpcap.isPKTAP(linkLayerType) }
 
     func read() -> LibpcapPacketReadResult { backend.read(from: handle) }
     func interrupt() { backend.breakLoop(handle) }
@@ -1318,10 +1323,10 @@ final class PCPPNativeLiveSession {
     private func captureLoop(source: any PCPPNativeLivePacketSource, interfaceName: String, recordedAs identifier: String,
                              sessionHandle: OpaquePointer?) {
         let isAttached = sessionHandle == nil
-        // PKTAP handles can't take a kernel filter, so their frames are filtered here.
-        let userFilter = Libpcap.isPKTAP(source.linkLayerType)
-            ? LibpcapUserFilter(expression: options.captureFilterExpression, snapshotLength: options.snapshotLength)
-            : nil
+        // PKTAP handles and pcap streams (an Android device's tcpdump) can't take a kernel filter: filter frames here.
+        let userFilter = source.isKernelFiltered
+            ? nil
+            : LibpcapUserFilter(expression: options.captureFilterExpression, snapshotLength: options.snapshotLength)
         var remoteMetadata = NativeRemoteCaptureMetadataCache()
         while true {
             let shouldContinue = state.read { state in

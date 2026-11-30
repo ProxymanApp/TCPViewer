@@ -130,28 +130,28 @@ final class AndroidCaptureViewModel {
                 self.captures[device.serial] = process
                 self.delegate?.androidCaptureViewModel(self, didPrepareStream: process.output, interfaceID: device.interfaceID, for: device)
             case .failure(let error):
-                self.captureDidFail(message: error.message)
+                self.captureDidFail(serial: device.serial, message: error.message)
             }
         })
     }
 
-    /// The app added the device's stream to the live capture.
-    func captureDidStart() {
-        if let startingSerial, captures[startingSerial] != nil {
-            attachedSerials[startingSerial] = liveCapture.isCapturing
-                && liveCapture.interfaceIDs.contains(AndroidDevice.interfaceID(serial: startingSerial))
+    /// The app added this device's stream to the live capture. A stream that already ended (its tcpdump failed)
+    /// isn't starting any more, so it isn't marked attached.
+    func captureDidStart(serial: String) {
+        guard startingSerial == serial else { return }
+        if captures[serial] != nil {
+            attachedSerials[serial] = liveCapture.isCapturing && liveCapture.interfaceIDs.contains(AndroidDevice.interfaceID(serial: serial))
         }
         startingSerial = nil
         recomputeStage()
     }
 
-    /// Starting failed, here or while the app added the stream; its tcpdump stops.
-    func captureDidFail(message: String) {
-        if let serial = startingSerial ?? selectedSerial {
-            failure = (serial, message)
-            captures.removeValue(forKey: serial)?.stop()
-        }
-        startingSerial = nil
+    /// Starting this device failed, here or while the app added its stream; only its own tcpdump stops.
+    func captureDidFail(serial: String, message: String) {
+        failure = (serial, message)
+        attachedSerials[serial] = nil
+        captures.removeValue(forKey: serial)?.stop()
+        if startingSerial == serial { startingSerial = nil }
         recomputeStage()
     }
 

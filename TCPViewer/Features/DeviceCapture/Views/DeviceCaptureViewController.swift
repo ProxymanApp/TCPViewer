@@ -10,10 +10,10 @@ import PcapPlusPlusCore
 import SwiftUI
 
 protocol DeviceCaptureViewControllerDelegate: AnyObject {
-    /// Add the device's interface to the live capture; call `captureDidStart` or `captureDidFail` when done.
+    /// Add the device's interface to the live capture; call `captureDidStart(for:)` or `captureDidFail(for:message:)` when done.
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestCaptureOn interfaceName: String, for device: IOSDevice)
     /// Add the Android device's tcpdump stream to the live capture as `interfaceID`; the capture owns `stream`.
-    /// Call `captureDidStart` or `captureDidFail` when done.
+    /// Call `captureDidStart(for:)` or `captureDidFail(for:message:)` when done.
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestCaptureOf stream: FileHandle,
                                      interfaceID: String, for device: AndroidDevice)
     func deviceCaptureViewController(_ controller: DeviceCaptureViewController, didRequestStopCaptureOn interfaceName: String)
@@ -32,8 +32,6 @@ final class DeviceCaptureViewController: NSViewController {
     private let platformControl = NSSegmentedControl(labels: ["iPhone & iPad", "Android"], trackingMode: .selectOne, target: nil, action: nil)
     /// The guide the user picked; until then iPhone, or Android when only Android devices are plugged in.
     private var chosenPlatform: DeviceCapturePlatform?
-    /// The guide whose capture the app is adding, so its result reaches that guide.
-    private var startingPlatform: DeviceCapturePlatform?
     private var isPageVisible = false
     /// Xcode in the Mac App Store app, which always offers the latest release.
     private static let xcodeAppStoreURL = URL(string: "macappstore://apps.apple.com/app/id497799835")!
@@ -93,12 +91,13 @@ final class DeviceCaptureViewController: NSViewController {
         applyActivity()
     }
 
-    func captureDidStart() {
-        switch startingPlatform {
-        case .android: androidViewModel.captureDidStart()
-        case .apple, nil: viewModel.captureDidStart()
+    // Each result names its device, so an iPhone's and an Android device's starts can overlap.
+    func captureDidStart(for device: PacketSourceDevice) {
+        if device.kind == .android {
+            androidViewModel.captureDidStart(serial: device.id)
+        } else {
+            viewModel.captureDidStart()
         }
-        startingPlatform = nil
     }
 
     /// Shows the device chosen in the sidebar: an iPhone's UDID or an Android device's serial.
@@ -113,12 +112,12 @@ final class DeviceCaptureViewController: NSViewController {
         platformDidChange()
     }
 
-    func captureDidFail(message: String) {
-        switch startingPlatform {
-        case .android: androidViewModel.captureDidFail(message: message)
-        case .apple, nil: viewModel.captureDidFail(message: message)
+    func captureDidFail(for device: PacketSourceDevice, message: String) {
+        if device.kind == .android {
+            androidViewModel.captureDidFail(serial: device.id, message: message)
+        } else {
+            viewModel.captureDidFail(message: message)
         }
-        startingPlatform = nil
     }
 
     private var platform: DeviceCapturePlatform {
@@ -194,7 +193,6 @@ extension DeviceCaptureViewController: DeviceCaptureViewModelDelegate {
     }
 
     func deviceCaptureViewModel(_ viewModel: DeviceCaptureViewModel, didPrepareInterface interfaceName: String, for device: IOSDevice) {
-        startingPlatform = .apple
         delegate?.deviceCaptureViewController(self, didRequestCaptureOn: interfaceName, for: device)
     }
 
@@ -216,7 +214,6 @@ extension DeviceCaptureViewController: AndroidCaptureViewModelDelegate {
 
     func androidCaptureViewModel(_ viewModel: AndroidCaptureViewModel, didPrepareStream stream: FileHandle,
                                  interfaceID: String, for device: AndroidDevice) {
-        startingPlatform = .android
         delegate?.deviceCaptureViewController(self, didRequestCaptureOf: stream, interfaceID: interfaceID, for: device)
     }
 
