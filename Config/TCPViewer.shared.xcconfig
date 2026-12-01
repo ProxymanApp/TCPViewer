@@ -1,5 +1,7 @@
 // Shared defaults are safe for committed builds and can be overridden locally.
 TCPVIEWER_USES_LOCAL_LICENSE_SERVER = false
+// Empty: builds without the private key can't send bug reports and open a GitHub issue instead.
+TCPVIEWER_BUG_REPORT_KEY =
 
 // Load local-only app build values from an ignored Xcode config file.
 #include? "TCPViewer.local.xcconfig"

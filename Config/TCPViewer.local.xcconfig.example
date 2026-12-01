@@ -3,3 +3,7 @@
 
 // This affects Debug builds only. Release always uses the remote license server.
 TCPVIEWER_USES_LOCAL_LICENSE_SERVER = false
+
+// Optional. The shared key the server's BUG_REPORT_CLIENT_KEY expects (32+ random characters) lets Help › Report a Bug…
+// send reports. Leave it out and the sheet offers Open GitHub Issue instead.
+// TCPVIEWER_BUG_REPORT_KEY = replace-with-32-or-more-random-characters

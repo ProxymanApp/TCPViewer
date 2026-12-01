@@ -280,6 +280,7 @@ final class SidebarViewController: NSViewController {
     private let outlineView = SidebarOutlineView()
     private let scrollView = NSScrollView()
     private let searchField = NSSearchField()
+    private let bugReportButton = BugReportSidebarButton()
     private let effectView = NSVisualEffectView()
     private let iconCache = SidebarIconCache()
 
@@ -528,6 +529,7 @@ final class SidebarViewController: NSViewController {
     private func setupLayout() {
         effectView.addSubview(scrollView)
         effectView.addSubview(searchField)
+        effectView.addSubview(bugReportButton)
 
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
@@ -537,9 +539,14 @@ final class SidebarViewController: NSViewController {
             scrollView.bottomAnchor.constraint(equalTo: searchField.topAnchor, constant: -6),
 
             searchField.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: 12),
-            searchField.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -12),
+            searchField.trailingAnchor.constraint(equalTo: bugReportButton.leadingAnchor, constant: -6),
             searchField.bottomAnchor.constraint(equalTo: effectView.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             searchField.heightAnchor.constraint(equalToConstant: 28),
+
+            // Report a Bug sits beside the filter, as tall as it, like Device MCP's sidebar.
+            bugReportButton.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -12),
+            bugReportButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            bugReportButton.heightAnchor.constraint(equalTo: searchField.heightAnchor),
         ])
     }
 
