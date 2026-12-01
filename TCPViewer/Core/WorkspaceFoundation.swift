@@ -1169,9 +1169,13 @@ final class TCPViewerWorkspaceController {
                 return
             }
 
+            logStateChangeIfNeeded()
             delegate?.tcpViewerWorkspaceControllerDidChange(self)
         }
     }
+    /// What the app log last heard of this workspace's capture and file. didSet must not read `oldValue`: keeping the
+    /// old snapshot alive would copy the packet arrays on every append.
+    private var loggedState = LoggedState()
 
     let services: TCPViewerServiceRegistry
     private let backgroundCoordinator: TCPViewerBackgroundCoordinator
@@ -1181,6 +1185,7 @@ final class TCPViewerWorkspaceController {
     private let activeInterfaceIDProvider: () -> String?
     private let tlsKeyLogVersion: () -> String?
     private var tlsKeyLogVersionAtCaptureStart: String?
+    private let appLog: TCPViewerAppLog
 
     private var hasPerformedInitialLoad = false
     private var liveSession: (any LiveCaptureSessionProviding)?
@@ -1213,10 +1218,12 @@ final class TCPViewerWorkspaceController {
         userDefaults: UserDefaults = .standard,
         interfaceHistoryStore: InterfaceSelectionHistoryStore? = nil,
         activeInterfaceIDProvider: @escaping () -> String? = CurrentNetworkInterfaceResolver.primaryInterfaceID,
-        tlsKeyLogVersion: @escaping () -> String? = { TLSDecryptionStore.shared.activeKeyLogVersion }
+        tlsKeyLogVersion: @escaping () -> String? = { TLSDecryptionStore.shared.activeKeyLogVersion },
+        appLog: TCPViewerAppLog = .shared
     ) {
         self.services = services ?? .foundation
         self.tlsKeyLogVersion = tlsKeyLogVersion
+        self.appLog = appLog
         self.backgroundCoordinator = backgroundCoordinator ?? TCPViewerBackgroundCoordinator()
         self.preferences = TCPViewerPreferences(defaults: userDefaults)
         self.interfaceHistoryStore = interfaceHistoryStore ?? InterfaceSelectionHistoryStore(defaults: userDefaults)
@@ -1244,7 +1251,40 @@ final class TCPViewerWorkspaceController {
         }
 
         snapshotNeedsNotification = false
+        logStateChangeIfNeeded()
         delegate?.tcpViewerWorkspaceControllerDidChange(self)
+    }
+
+    private struct LoggedState: Equatable {
+        var capturePhase = CaptureSessionState.Phase.idle
+        var captureError: TCPViewerCoreError?
+        var documentPhase = CaptureDocumentState.Phase.idle
+        var documentError: TCPViewerCoreError?
+        var importError: TCPViewerCoreError?
+    }
+
+    // One app-log line when the capture or the file changes phase or fails. A few comparisons, so it's cheap on
+    // every snapshot write, live capture's appends included. Interface IDs and counts only: no file names or packets.
+    private func logStateChangeIfNeeded() {
+        let session = snapshot.sessionState, document = snapshot.documentState
+        let state = LoggedState(capturePhase: session.phase, captureError: session.lastError, documentPhase: document.phase,
+                                documentError: document.lastError, importError: snapshot.sessionImportState.lastError)
+        guard state != loggedState else { return }
+        let logged = loggedState
+        loggedState = state
+        let log = appLog
+        if state.capturePhase != logged.capturePhase {
+            let attached = session.health.attachedInterfaceIDs
+            log.info("capture", "\(state.capturePhase.rawValue) on \(session.selectedInterfaceID ?? "no interface")"
+                     + (attached.isEmpty ? "" : " + \(attached.joined(separator: " "))")
+                     + ", \(session.capturedPacketCount) packets, \(session.health.packetsDropped + session.health.packetsDroppedByInterface) dropped")
+        }
+        if let error = state.captureError, error != logged.captureError { log.error("capture", error.description) }
+        if state.documentPhase != logged.documentPhase {
+            log.info("file", "\(state.documentPhase.rawValue)\(document.format.map { " \($0.rawValue)" } ?? ""), \(document.packetCount) packets")
+        }
+        if let error = state.documentError, error != logged.documentError { log.error("file", error.description) }
+        if let error = state.importError, error != logged.importError { log.error("session-import", error.description) }
     }
 
     static func prepareAllForApplicationTermination(completion: @escaping (Bool) -> Void) {

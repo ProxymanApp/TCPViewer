@@ -16,6 +16,9 @@
 	<string>$(TCPVIEWER_SPARKLE_PUBLIC_ED_KEY)</string>
 	<key>TCPViewerSentryDSN</key>
 	<string>$(TCPVIEWER_SENTRY_DSN)</string>
+	<!-- Signs Report a Bug's uploads; set only in the ignored local xcconfig, so open-source builds offer GitHub instead. -->
+	<key>TCPViewerBugReportKey</key>
+	<string>$(TCPVIEWER_BUG_REPORT_KEY)</string>
 	<key>TCPViewerUsesLocalLicenseServer</key>
 	<string>$(TCPVIEWER_USES_LOCAL_LICENSE_SERVER)</string>
 	<!-- Allow only local/debug license API endpoints to use HTTP; production stays HTTPS. -->

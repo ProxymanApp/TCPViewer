@@ -1905,6 +1905,36 @@ struct WindowControllerTests {
         await tearDown(controller)
     }
 
+    @Test func captureStateChangesReachTheAppLogOncePerChange() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("AppLog-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let appLog = TCPViewerAppLog(logsDirectoryURL: folder, redactor: TCPViewerRedactor(knownValues: []))
+        let liveSession = FakeLiveSession()
+        let fakeCore = FakeTCPViewerCore(
+            interfaceInventories: [[makeInterface(id: "en0", displayName: "Wi-Fi")]],
+            liveSession: liveSession
+        )
+        let controller = TCPViewerWorkspaceController(services: TCPViewerServiceRegistry(core: fakeCore), appLog: appLog)
+
+        await controller.refreshInterfaces()
+        await controller.startLiveCapture()
+        await settleEventLoop()
+        liveSession.send(.liveStateChanged(phase: .running, message: "Capture running."))
+        // Packets alone change nothing the log tracks: no line per batch.
+        for number in 1...3 {
+            liveSession.send(.packetBatch([makePacket(packetNumber: UInt64(number), source: .live, transportHint: .tcp)], disposition: .append))
+        }
+        await settleEventLoop()
+        appLog.flush()
+
+        let lines = try String(contentsOf: appLog.fileURL, encoding: .utf8).split(separator: "\n")
+        let running = lines.filter { $0.contains("INFO capture: running on en0") }
+        #expect(running.count == 1)
+        #expect(lines.allSatisfy { $0.contains(" capture: ") })
+
+        await tearDown(controller)
+    }
+
     @Test func liveCaptureLifecycleAppliesEventsAndHealth() async {
         let liveSession = FakeLiveSession()
         let fakeCore = FakeTCPViewerCore(

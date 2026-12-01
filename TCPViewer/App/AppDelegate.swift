@@ -47,6 +47,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var didCheckForUpdatesAtLaunch = false
     private var availableUpdateCount = 0
     private var isTerminatingAfterFactoryReset = false
+    private let appLogObserver = TCPViewerAppLogObserver()
     private var relaunchesAfterTermination = false
     #if DEBUG
     private var shouldOpenUntitledDocumentAfterIgnoringDebugLaunchFiles = false
@@ -55,6 +56,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        // The app log starts each launch with what a bug report needs first; a launch without "quit" ended in a crash.
+        let about = TCPViewerAboutInfo.current
+        TCPViewerAppLog.shared.startLaunch(header: [
+            "TCP Viewer \(about.appVersion) (\(about.buildVersion))\(isCLIBackgroundLaunch ? ", opened by tcpviewer-cli" : "")",
+            "macOS \(BugReportSender.osVersion()), \(about.hardwareModel), \(about.architecture)",
+        ])
+        appLogObserver.start()
         // Wireshark must know the TLS key log before the first capture is dissected.
         TLSDecryptionStore.shared.start()
         // The sidebar lists USB iPhones, iPads and Android devices as soon as they're plugged in.
@@ -275,6 +283,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let configurationObserver {
             NotificationCenter.default.removeObserver(configurationObserver)
         }
+        TCPViewerAppLog.shared.info("app", relaunchesAfterTermination ? "quit to relaunch" : "quit")
+        TCPViewerAppLog.shared.flush()
         // Spawn the waiter only once quitting is final, so a cancelled quit never triggers a surprise relaunch later.
         if relaunchesAfterTermination {
             TCPViewerAppRelauncher.relaunchAfterCurrentProcessExits()
@@ -890,6 +900,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
+        addReportBugMenuItem(to: helpMenu)
         let logFolderItem = findOrCreateLogFolderMenuItem(in: helpMenu)
         configureLogFolderMenuItem(logFolderItem)
 
@@ -905,6 +916,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = NSMenuItem(title: "Factory Reset…", action: #selector(factoryReset(_:)), keyEquivalent: "")
         configureFactoryResetMenuItem(item)
         advancedMenu.addItem(item)
+    }
+
+    // Help › Report a Bug…, above the log folder, as in Device MCP.
+    private func addReportBugMenuItem(to helpMenu: NSMenu) {
+        guard !helpMenu.items.contains(where: { $0.action == #selector(reportBug(_:)) }) else { return }
+        if !helpMenu.items.isEmpty, helpMenu.items.last?.isSeparatorItem == false {
+            helpMenu.addItem(NSMenuItem.separator())
+        }
+        let item = NSMenuItem(title: "Report a Bug…", action: #selector(reportBug(_:)), keyEquivalent: "")
+        item.target = self
+        item.image = NSImage(systemSymbolName: "ladybug", accessibilityDescription: nil)
+        helpMenu.addItem(item)
     }
 
     private func findOrCreateLogFolderMenuItem(in helpMenu: NSMenu) -> NSMenuItem {
