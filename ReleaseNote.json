@@ -432,6 +432,22 @@
         "You can still add a key log file from the TLS Decryption menu."
       ],
       "bugs": []
+    },
+    {
+      "version": "1.28.0",
+      "title": "TCP Viewer 1.28.0: iPhone and iPad Capture over USB",
+      "features": [
+        "Capture iPhone and iPad traffic over USB (iOS 27 or later), together with your Mac.",
+        "The Device page helps you trust the Mac and turn on Developer Mode.",
+        "Each device gets its own Apps and Domains in the sidebar, plus a Device column.",
+        "Right-click a device in the sidebar to start or stop capture, or copy its details.",
+        "Connected devices appear in the interface dropdown, ready to capture.",
+        "AI agents and the command-line tool can list devices and start or stop their capture."
+      ],
+      "improvements": [
+        "Settings has a searchable sidebar with grouped panes, highlighted matches, and Back and Forward."
+      ],
+      "bugs": []
     }
   ]
 }
