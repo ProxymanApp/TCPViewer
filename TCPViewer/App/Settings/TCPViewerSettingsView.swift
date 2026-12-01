@@ -8,17 +8,156 @@
 import AppKit
 import SwiftUI
 
-enum TCPViewerSettingsLayout {
-    static let windowWidth: CGFloat = 720
-    static let paneWidth: CGFloat = 650
-    static let verticalPadding: CGFloat = 30
-    static let horizontalPadding: CGFloat = 28
-    static let rowTitleWidth: CGFloat = 116
-    static let rowSpacing: CGFloat = 12
-    static let rowContentWidth: CGFloat = paneWidth - rowTitleWidth - rowSpacing
-    static let rowContentLeadingInset: CGFloat = rowTitleWidth + rowSpacing
+// MARK: - Shared components
+
+extension EnvironmentValues {
+    /// The Settings sidebar's search text; pane labels highlight where it matches.
+    @Entry var tcpViewerSettingsSearchQuery = ""
 }
 
+extension TCPViewerSettingsSearch {
+    // `text` with every match of `query` in the yellow find highlight with dark text, readable in Light and Dark.
+    // The highlight is set in both the SwiftUI and AppKit scopes, so pane labels and sidebar titles share it.
+    static func highlighted(
+        _ text: String,
+        query: String,
+        attributes: AttributeContainer = AttributeContainer()
+    ) -> AttributedString {
+        var attributed = AttributedString(text, attributes: attributes)
+        for range in matchRanges(of: query, in: text) {
+            guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(range.upperBound, within: attributed) else {
+                continue
+            }
+            attributed[lower..<upper].swiftUI.backgroundColor = Color(nsColor: .findHighlightColor)
+            attributed[lower..<upper].swiftUI.foregroundColor = Color.black
+            attributed[lower..<upper].appKit.backgroundColor = NSColor.findHighlightColor
+            attributed[lower..<upper].appKit.foregroundColor = NSColor.black
+        }
+        return attributed
+    }
+}
+
+/// Root of every pane's hosting controller: hands the search text down so labels can highlight it.
+struct TCPViewerSettingsPaneHost: View {
+    let query: String
+    let content: AnyView
+
+    var body: some View {
+        content.environment(\.tcpViewerSettingsSearchQuery, query)
+    }
+}
+
+/// A label that highlights the Settings search text, like Find in a document.
+struct TCPViewerSettingsText: View {
+    @Environment(\.tcpViewerSettingsSearchQuery) private var query
+    private let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(TCPViewerSettingsSearch.highlighted(text, query: query))
+    }
+}
+
+/// Re-reads a pane's values when it appears and whenever AppConfiguration changes elsewhere (CLI, MCP, menus).
+private struct AppConfigurationRefresh: ViewModifier {
+    let configuration: AppConfiguration
+    let refresh: () -> Void
+
+    @State private var observer: NSObjectProtocol?
+
+    // Refresh on appear and observe changes only while the pane is on screen.
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                refresh()
+                guard observer == nil else { return }
+                observer = NotificationCenter.default.addObserver(
+                    forName: AppConfiguration.didChangeNotification,
+                    object: configuration,
+                    queue: .main
+                ) { _ in
+                    refresh()
+                }
+            }
+            .onDisappear {
+                if let observer {
+                    NotificationCenter.default.removeObserver(observer)
+                }
+                observer = nil
+            }
+    }
+}
+
+private extension View {
+    // Keep a pane's @State in step with AppConfiguration; see AppConfigurationRefresh.
+    func refreshes(from configuration: AppConfiguration, _ refresh: @escaping () -> Void) -> some View {
+        modifier(AppConfigurationRefresh(configuration: configuration, refresh: refresh))
+    }
+}
+
+/// White symbol on a colored rounded square; the sidebar draws the same image.
+struct TCPViewerSettingsIcon: View {
+    let symbolName: String
+    let tint: NSColor
+    var size: CGFloat = 26
+
+    var body: some View {
+        Image(nsImage: TCPViewerSettingsIconImage.make(symbolName: symbolName, tint: tint, size: size))
+            .accessibilityHidden(true)
+    }
+}
+
+/// One setting per row: icon, title, optional detail, and its control on the trailing edge.
+struct TCPViewerSettingsRow<Accessory: View>: View {
+    let symbolName: String
+    let tint: NSColor
+    let title: String
+    var detail: String?
+    @ViewBuilder let accessory: () -> Accessory
+
+    var body: some View {
+        HStack(spacing: 10) {
+            TCPViewerSettingsIcon(symbolName: symbolName, tint: tint)
+            VStack(alignment: .leading, spacing: 2) {
+                TCPViewerSettingsText(title)
+                if let detail {
+                    TCPViewerSettingsText(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 16)
+            HStack(spacing: 8) {
+                accessory()
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Scrolling, centered column for the panes laid out by hand rather than as a grouped form.
+struct TCPViewerSettingsScrollPane<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            content
+                .padding(.horizontal, 32)
+                .padding(.vertical, 24)
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+// MARK: - Privacy
+
+/// Settings › Privacy: anonymous usage analytics and crash reports.
 struct TCPViewerPrivacySettingsView: View {
     let configuration: AppConfiguration
 
@@ -32,39 +171,60 @@ struct TCPViewerPrivacySettingsView: View {
     }
 
     var body: some View {
-        SettingsPane {
-            SettingsRow(
-                title: "Analytics:",
-                detail: "Help improve TCP Viewer by automatically sending anonymous diagnostics and usage data."
-            ) {
-                Toggle("Share analytics with Proxyman", isOn: $sharesAnalytics)
-            }
-
-            SettingsRow(
-                title: "Crash Report:",
-                detail: "Help improve stability by sending an anonymous crash report if TCP Viewer exits unexpectedly. Reports do not contain personal information."
-            ) {
-                Toggle("Share crash report with Proxyman", isOn: $sharesCrashReports)
-            }
-
-            HStack(spacing: 6) {
-                Spacer()
-                    .frame(width: TCPViewerSettingsLayout.rowContentLeadingInset)
-                Text("Powered by Sentry")
-                    .fontWeight(.medium)
-                Image(systemName: "arrow.up.right.circle")
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack {
-                Spacer()
-                    .frame(width: TCPViewerSettingsLayout.rowContentLeadingInset)
-                Button {
-                    openPrivacyPolicy()
+        // In a scroll view so the wrapped text never pushes its height onto the window.
+        ScrollView {
+            Form {
+                LabeledContent {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle(isOn: $sharesAnalytics) {
+                            TCPViewerSettingsText("Share analytics with Proxyman")
+                        }
+                        PrivacyDetail("Help improve TCP Viewer by automatically sending anonymous diagnostics and usage data.")
+                    }
                 } label: {
-                    Label("Privacy Policy", systemImage: "arrow.up.right")
+                    TCPViewerSettingsText("Analytics:")
+                }
+
+                LabeledContent {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle(isOn: $sharesCrashReports) {
+                            TCPViewerSettingsText("Share crash report with Proxyman")
+                        }
+                        PrivacyDetail("Help improve stability by sending an anonymous crash report if TCP Viewer exits unexpectedly. Reports do not contain personal information.")
+                        Button {
+                            open("https://sentry.io")
+                        } label: {
+                            HStack(spacing: 4) {
+                                TCPViewerSettingsText("Powered by Sentry")
+                                Image(systemName: "arrow.up.right.circle")
+                            }
+                        }
+                        .buttonStyle(.link)
+                        .foregroundStyle(.primary)
+                        .padding(.top, 4)
+                    }
+                } label: {
+                    TCPViewerSettingsText("Crash Report:")
+                }
+
+                LabeledContent {
+                    Button {
+                        open("https://proxyman.io/privacy")
+                    } label: {
+                        HStack(spacing: 4) {
+                            TCPViewerSettingsText("Privacy Policy")
+                            Image(systemName: "arrow.up.right")
+                        }
+                    }
+                    .padding(.top, 14)
+                } label: {
+                    EmptyView()
                 }
             }
+            .formStyle(.columns)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 28)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .onChange(of: sharesAnalytics) { _, newValue in
             configuration.sharesAnalytics = newValue
@@ -72,10 +232,15 @@ struct TCPViewerPrivacySettingsView: View {
         .onChange(of: sharesCrashReports) { _, newValue in
             configuration.sharesCrashReports = newValue
         }
+        .refreshes(from: configuration) {
+            sharesAnalytics = configuration.sharesAnalytics
+            sharesCrashReports = configuration.sharesCrashReports
+        }
     }
 
-    private func openPrivacyPolicy() {
-        guard let url = URL(string: "https://proxyman.io/privacy") else {
+    // Open an external page in the default browser.
+    private func open(_ link: String) {
+        guard let url = URL(string: link) else {
             return
         }
 
@@ -83,6 +248,27 @@ struct TCPViewerPrivacySettingsView: View {
     }
 }
 
+/// The explanation under a privacy setting: secondary, wrapping at a readable width.
+private struct PrivacyDetail: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    // Secondary callout text that wraps at a readable width.
+    var body: some View {
+        TCPViewerSettingsText(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 480, alignment: .leading)
+    }
+}
+
+// MARK: - Appearance
+
+/// Settings › Appearance: theme, packet font size and family, with a live preview.
 struct TCPViewerAppearanceSettingsView: View {
     let configuration: AppConfiguration
 
@@ -97,68 +283,91 @@ struct TCPViewerAppearanceSettingsView: View {
         self._appearanceTheme = State(initialValue: configuration.appearanceTheme)
     }
 
-    var body: some View {
-        SettingsPane {
-            SettingsRow(
-                title: "Font Size:",
-                detail: "Used by packet-oriented text such as tables and payload views."
-            ) {
-                HStack(spacing: 8) {
-                    Slider(
-                        value: $packetFontSize,
-                        in: Double(AppConfiguration.minimumPacketFontSize)...Double(AppConfiguration.maximumPacketFontSize),
-                        step: 1
-                    )
-                    .frame(width: 190)
+    private var fontSizeRange: ClosedRange<Double> {
+        Double(AppConfiguration.minimumPacketFontSize)...Double(AppConfiguration.maximumPacketFontSize)
+    }
 
-                    TextField("", value: $packetFontSize, format: .number.precision(.fractionLength(0)))
+    var body: some View {
+        Form {
+            Section {
+                TCPViewerSettingsRow(
+                    symbolName: "circle.lefthalf.filled",
+                    tint: .systemIndigo,
+                    title: "Theme",
+                    detail: "System follows the current macOS Light or Dark appearance."
+                ) {
+                    Picker("Theme", selection: $appearanceTheme) {
+                        ForEach(AppAppearanceTheme.allCases, id: \.self) { theme in
+                            Text(theme.title).tag(theme)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+
+            Section {
+                TCPViewerSettingsRow(
+                    symbolName: "textformat.size",
+                    tint: .systemBlue,
+                    title: "Font Size",
+                    detail: "Used by packet-oriented text such as tables and payload views."
+                ) {
+                    Slider(value: $packetFontSize, in: fontSizeRange, step: 1)
+                        .frame(width: 140)
+
+                    TextField("Font Size", value: $packetFontSize, format: .number.precision(.fractionLength(0)))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
                         .multilineTextAlignment(.trailing)
-                        .frame(width: 48)
+                        .frame(width: 44)
 
-                    Stepper("", value: $packetFontSize, in: Double(AppConfiguration.minimumPacketFontSize)...Double(AppConfiguration.maximumPacketFontSize), step: 1)
+                    Stepper("Font Size", value: $packetFontSize, in: fontSizeRange, step: 1)
                         .labelsHidden()
                 }
-            }
 
-            SettingsRow(title: "Font:") {
-                Toggle("Use monospaced font for packet text", isOn: $usesMonospacedPacketFont)
-            }
-
-            SettingsRow(
-                title: "Theme:",
-                detail: "System follows the current macOS Light or Dark appearance."
-            ) {
-                Picker("", selection: $appearanceTheme) {
-                    ForEach(AppAppearanceTheme.allCases, id: \.self) { theme in
-                        Text(theme.title).tag(theme)
-                    }
+                TCPViewerSettingsRow(
+                    symbolName: "textformat",
+                    tint: .systemGray,
+                    title: "Monospaced Font",
+                    detail: "Use monospaced font for packet text so columns line up."
+                ) {
+                    Toggle("Monospaced Font", isOn: $usesMonospacedPacketFont)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 240)
             }
 
-            SettingsRow(title: "Preview:") {
+            Section {
                 Text("GET /packets tcp port 443")
                     .font(.system(size: packetFontSize, design: usesMonospacedPacketFont ? .monospaced : .default))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 8)
+            } header: {
+                TCPViewerSettingsText("Preview")
             }
 
-            HStack {
-                Spacer()
-                    .frame(width: TCPViewerSettingsLayout.rowContentLeadingInset)
-                Button {
-                    restoreAppearanceDefaults()
-                } label: {
-                    Label("Restore Defaults", systemImage: "arrow.counterclockwise")
+            Section {
+                HStack {
+                    Spacer()
+                    Button {
+                        restoreAppearanceDefaults()
+                    } label: {
+                        Label {
+                            TCPViewerSettingsText("Restore Defaults")
+                        } icon: {
+                            Image(systemName: "arrow.counterclockwise")
+                        }
+                    }
                 }
             }
         }
+        .formStyle(.grouped)
         .onChange(of: packetFontSize) { _, newValue in
             configuration.packetFontSize = CGFloat(newValue)
             packetFontSize = Double(configuration.packetFontSize)
@@ -170,17 +379,29 @@ struct TCPViewerAppearanceSettingsView: View {
             configuration.appearanceTheme = newValue
             configuration.applyAppearance()
         }
+        .refreshes(from: configuration) {
+            readConfiguration()
+        }
     }
 
-    private func restoreAppearanceDefaults() {
-        configuration.resetAppearanceToDefaults()
+    // Copy the saved Appearance values into the controls.
+    private func readConfiguration() {
         packetFontSize = Double(configuration.packetFontSize)
         usesMonospacedPacketFont = configuration.usesMonospacedPacketFont
         appearanceTheme = configuration.appearanceTheme
+    }
+
+    // Reset only the Appearance settings and apply the default theme right away.
+    private func restoreAppearanceDefaults() {
+        configuration.resetAppearanceToDefaults()
+        readConfiguration()
         configuration.applyAppearance()
     }
 }
 
+// MARK: - Helper Tool
+
+/// Settings › Helper Tool: the privileged helper's status, what it does, and install/repair/uninstall.
 struct TCPViewerHelperToolSettingsView: View {
     let manager: any TCPViewerNetworkHelperToolManaging
 
@@ -192,99 +413,84 @@ struct TCPViewerHelperToolSettingsView: View {
     }
 
     var body: some View {
-        CenteredSettingsPane {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-
-                Divider()
-                    .opacity(0.5)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    benefitRow("Capture live traffic without running TCP Viewer as root.")
-                    benefitRow("Keep /dev/bpf* capture permissions repaired automatically.")
-                }
-
-                actionRow
-            }
-            .padding(20)
-            .frame(width: 430, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .onAppear {
-            refreshStatus()
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(statusTint.opacity(0.12))
-
-                Image(systemName: statusImageName)
-                    .font(.system(size: 28, weight: .semibold))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(statusTint)
-            }
-            .frame(width: 54, height: 54)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("Helper Tool")
-                        .font(.system(size: 18, weight: .semibold))
-
+        Form {
+            Section {
+                TCPViewerSettingsRow(
+                    symbolName: statusImageName,
+                    tint: statusTint,
+                    title: "Helper Tool",
+                    detail: statusDetail
+                ) {
                     statusBadge
                 }
-
-                Text(statusDetail)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+
+            Section {
+                TCPViewerSettingsRow(
+                    symbolName: "dot.radiowaves.left.and.right",
+                    tint: .systemBlue,
+                    title: "Live Capture Without Root",
+                    detail: "Capture live traffic without running TCP Viewer as root."
+                ) {}
+
+                TCPViewerSettingsRow(
+                    symbolName: "checkmark.shield.fill",
+                    tint: .systemGreen,
+                    title: "Capture Permissions",
+                    detail: "Keep /dev/bpf* capture permissions repaired automatically."
+                ) {}
+            } header: {
+                TCPViewerSettingsText("What the Helper Does")
+            }
+
+            Section {
+                actionRow
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            refreshStatus()
         }
     }
 
     private var statusBadge: some View {
         Label(statusBadgeTitle, systemImage: statusBadgeImageName)
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(statusTint)
+            .foregroundStyle(Color(nsColor: statusTint))
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(statusTint.opacity(0.12), in: Capsule())
-    }
-
-    private func benefitRow(_ text: String) -> some View {
-        Label {
-            Text(text)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.green)
-        }
-        .labelStyle(.titleAndIcon)
+            .background(Color(nsColor: statusTint).opacity(0.12), in: Capsule())
+            .fixedSize()
     }
 
     private var actionRow: some View {
         HStack(spacing: 8) {
-            primaryAction
-
             Button {
                 openHelperToolPath()
             } label: {
-                Label("Open Helper Path", systemImage: "folder")
+                Label {
+                    TCPViewerSettingsText("Open Helper Path")
+                } icon: {
+                    Image(systemName: "folder")
+                }
             }
 
             if canUninstallHelper {
                 Button(role: .destructive) {
                     uninstallHelper()
                 } label: {
-                    Label("Uninstall", systemImage: "trash")
+                    Label {
+                        TCPViewerSettingsText("Uninstall")
+                    } icon: {
+                        Image(systemName: "trash")
+                    }
                 }
                 .disabled(snapshot.status == .installing)
             }
+
+            Spacer()
+
+            primaryAction
         }
         .controlSize(.regular)
     }
@@ -299,7 +505,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Install Helper Tool", systemImage: "arrow.down.circle")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .waitingForApproval:
             Button {
                 manager.openSystemSettings()
@@ -307,7 +512,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Open System Settings", systemImage: "gearshape")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .installedNeedsRelaunch:
             Button {
                 relaunchTCPViewer()
@@ -315,7 +519,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Relaunch TCP Viewer", systemImage: "arrow.triangle.2.circlepath")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .broken:
             Button {
                 snapshot = manager.repair { snapshot = $0 }
@@ -323,7 +526,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Repair", systemImage: "wrench.and.screwdriver")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .ready:
             EmptyView()
         case .installing:
@@ -391,9 +593,9 @@ struct TCPViewerHelperToolSettingsView: View {
         case .installedNeedsRelaunch:
             "arrow.triangle.2.circlepath"
         case .notInstalled, .waitingForApproval, .installing:
-            "lock.shield"
+            "lock.shield.fill"
         case .broken, .unsupported:
-            "exclamationmark.shield"
+            "exclamationmark.shield.fill"
         }
     }
 
@@ -412,16 +614,16 @@ struct TCPViewerHelperToolSettingsView: View {
         }
     }
 
-    private var statusTint: Color {
+    private var statusTint: NSColor {
         switch snapshot.status {
         case .ready:
-            .green
+            .systemGreen
         case .installedNeedsRelaunch, .waitingForApproval, .installing:
-            .orange
+            .systemOrange
         case .notInstalled:
-            .accentColor
+            .controlAccentColor
         case .broken, .unsupported:
-            .red
+            .systemRed
         }
     }
 
@@ -448,66 +650,5 @@ struct TCPViewerHelperToolSettingsView: View {
 
     private func relaunchTCPViewer() {
         (NSApp.delegate as? AppDelegate)?.relaunchApplication()
-    }
-}
-
-private struct SettingsPane<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            content
-        }
-        .frame(width: TCPViewerSettingsLayout.paneWidth, alignment: .leading)
-        .padding(.vertical, TCPViewerSettingsLayout.verticalPadding)
-        .padding(.horizontal, TCPViewerSettingsLayout.horizontalPadding)
-        .frame(width: TCPViewerSettingsLayout.windowWidth)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct CenteredSettingsPane<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .center, spacing: 18) {
-            content
-        }
-        .frame(width: TCPViewerSettingsLayout.paneWidth, alignment: .center)
-        .padding(.vertical, TCPViewerSettingsLayout.verticalPadding)
-        .padding(.horizontal, TCPViewerSettingsLayout.horizontalPadding)
-        .frame(width: TCPViewerSettingsLayout.windowWidth)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct SettingsRow<Content: View>: View {
-    let title: String
-    let detail: String?
-    @ViewBuilder let content: Content
-
-    init(title: String, detail: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.detail = detail
-        self.content = content()
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(title)
-                .font(.system(size: NSFont.systemFontSize, weight: .semibold))
-                .frame(width: TCPViewerSettingsLayout.rowTitleWidth, alignment: .trailing)
-
-            VStack(alignment: .leading, spacing: 7) {
-                content
-                if let detail {
-                    Text(detail)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: TCPViewerSettingsLayout.rowContentWidth, alignment: .leading)
-        }
-        .frame(width: TCPViewerSettingsLayout.paneWidth, alignment: .leading)
     }
 }

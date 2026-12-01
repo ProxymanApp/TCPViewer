@@ -538,21 +538,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @IBAction func showSettings(_ sender: Any?) {
-        showSettings(tab: nil, sender: sender)
+        showSettings(pane: nil, sender: sender)
     }
 
     @IBAction func showTLSDecryptionSettings(_ sender: Any?) {
-        showSettings(tab: .tlsDecryption, sender: sender)
+        showSettings(pane: .tlsDecryption, sender: sender)
     }
 
-    private func showSettings(tab: TCPViewerSettingsTab?, sender: Any?) {
+    private func showSettings(pane: TCPViewerSettingsPane?, sender: Any?) {
         let controller = settingsWindowController as? TCPViewerSettingsWindowController ?? TCPViewerSettingsWindowController(
             configuration: appConfiguration,
             networkHelperToolManager: networkHelperToolManager
         )
         settingsWindowController = controller
-        if let tab {
-            controller.select(tab)
+        if let pane {
+            controller.select(pane)
         }
         controller.showWindow(sender)
         controller.window?.makeKeyAndOrderFront(sender)

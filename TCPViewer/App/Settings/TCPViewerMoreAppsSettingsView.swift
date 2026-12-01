@@ -11,6 +11,12 @@ import SwiftUI
 /// Settings › More Apps: every Proxyman platform, then the apps from the Proxyman team.
 struct TCPViewerMoreAppsSettingsView: View {
     var body: some View {
+        TCPViewerSettingsScrollPane {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 26) {
             VStack(alignment: .leading, spacing: 12) {
                 MoreAppsSectionHeader(
@@ -43,11 +49,6 @@ struct TCPViewerMoreAppsSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(width: TCPViewerSettingsLayout.paneWidth, alignment: .leading)
-        .padding(.vertical, TCPViewerSettingsLayout.verticalPadding)
-        .padding(.horizontal, TCPViewerSettingsLayout.horizontalPadding)
-        .frame(width: TCPViewerSettingsLayout.windowWidth)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -62,9 +63,9 @@ private struct MoreAppsSectionHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title)
+            TCPViewerSettingsText(title)
                 .font(.system(size: 14, weight: .semibold))
-            Text(detail)
+            TCPViewerSettingsText(detail)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -107,7 +108,7 @@ private struct PlatformTileButton: View {
                             .fill(Color.primary.opacity(0.05))
                     )
 
-                Text(platform.name)
+                TCPViewerSettingsText(platform.name)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .padding(.top, 10)
@@ -217,12 +218,12 @@ private struct ProxymanAppCardButton: View {
                     }
                 }
 
-                Text(app.name)
+                TCPViewerSettingsText(app.name)
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
                     .padding(.top, 12)
 
-                Text(app.detail)
+                TCPViewerSettingsText(app.detail)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)

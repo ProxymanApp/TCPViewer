@@ -27,27 +27,21 @@ struct TCPViewerTLSDecryptionSettingsView: View {
     @State private var isDropTargeted = false
     @State private var observers: [NSObjectProtocol] = []
 
-    private let onPreferredHeightChange: () -> Void
-
-    init(store: TLSDecryptionStore = .shared, onPreferredHeightChange: @escaping () -> Void = {}) {
+    init(store: TLSDecryptionStore = .shared) {
         self.store = store
-        self.onPreferredHeightChange = onPreferredHeightChange
         self._isEnabled = State(initialValue: store.isEnabled)
         self._keyLogURL = State(initialValue: store.keyLogFileURL)
         self._status = State(initialValue: store.status)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            decryptionSection
-            Divider()
-            proxymanSection
+        TCPViewerSettingsScrollPane {
+            VStack(alignment: .leading, spacing: 22) {
+                decryptionSection
+                Divider()
+                proxymanSection
+            }
         }
-        .frame(width: TCPViewerSettingsLayout.paneWidth, alignment: .leading)
-        .padding(.vertical, 26)
-        .padding(.horizontal, TCPViewerSettingsLayout.horizontalPadding)
-        .frame(width: TCPViewerSettingsLayout.windowWidth)
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             refreshState()
             store.refreshStatus()
@@ -59,25 +53,21 @@ struct TCPViewerTLSDecryptionSettingsView: View {
         .onChange(of: isEnabled) { _, newValue in
             store.setEnabled(newValue)
         }
-        .onChange(of: keyLogURL) { _, _ in
-            requestPreferredHeightUpdate()
-        }
-        .onChange(of: errorMessage) { _, _ in
-            requestPreferredHeightUpdate()
-        }
     }
 
     // MARK: Sections
 
     private var decryptionSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("TLS Decryption")
+            TCPViewerSettingsText("TLS Decryption")
                 .font(.title3.weight(.semibold))
 
-            Toggle("Decrypt TLS traffic with a key log file", isOn: $isEnabled)
-                .font(.body.weight(.medium))
+            Toggle(isOn: $isEnabled) {
+                TCPViewerSettingsText("Decrypt TLS traffic with a key log file")
+            }
+            .font(.body.weight(.medium))
 
-            Text("TCP Viewer reads the session keys in an SSLKEYLOGFILE to show the HTTP requests and responses inside HTTPS, TLS and QUIC connections. Keys stay in your file; TCP Viewer only remembers where it is.")
+            TCPViewerSettingsText("TCP Viewer reads the session keys in an SSLKEYLOGFILE to show the HTTP requests and responses inside HTTPS, TLS and QUIC connections. Keys stay in your file; TCP Viewer only remembers where it is.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -109,7 +99,7 @@ struct TCPViewerTLSDecryptionSettingsView: View {
 
     private var proxymanSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Decrypt Traffic from Proxyman")
+            TCPViewerSettingsText("Decrypt Traffic from Proxyman")
                 .font(.callout.weight(.semibold))
 
             VStack(alignment: .leading, spacing: 6) {
@@ -118,7 +108,7 @@ struct TCPViewerTLSDecryptionSettingsView: View {
                 stepRow(number: 3, text: "Capture or open traffic. Connections Proxyman handled show up as HTTP, even while the capture runs.")
             }
 
-            Text("Key logs from Chrome, Firefox, curl and other apps that honor SSLKEYLOGFILE work too.")
+            TCPViewerSettingsText("Key logs from Chrome, Firefox, curl and other apps that honor SSLKEYLOGFILE work too.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -139,7 +129,7 @@ struct TCPViewerTLSDecryptionSettingsView: View {
             Image(systemName: "key.horizontal.fill")
                 .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
-            Text("Drop a TLS key log file here")
+            TCPViewerSettingsText("Drop a TLS key log file here")
                 .font(.body.weight(.semibold))
             Button("Choose Key Log File…") {
                 chooseFile()
@@ -239,7 +229,7 @@ struct TCPViewerTLSDecryptionSettingsView: View {
                 .foregroundStyle(.white)
                 .frame(width: 18, height: 18)
                 .background(Circle().fill(Color.accentColor))
-            Text(text)
+            TCPViewerSettingsText(text)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -325,7 +315,6 @@ struct TCPViewerTLSDecryptionSettingsView: View {
             queue: .main
         ) { _ in
             refreshState()
-            requestPreferredHeightUpdate()
         }
         observers = [observer]
     }
@@ -333,12 +322,5 @@ struct TCPViewerTLSDecryptionSettingsView: View {
     private func stopObserving() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-    }
-
-    // Wait for SwiftUI to apply the new layout before AppKit reads the fitting size.
-    private func requestPreferredHeightUpdate() {
-        DispatchQueue.main.async {
-            onPreferredHeightChange()
-        }
     }
 }
