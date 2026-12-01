@@ -28,18 +28,15 @@ struct TCPViewerMCPSettingsView: View {
     @State private var observers: [NSObjectProtocol] = []
 
     private let installConfiguration: TCPViewerMCPInstallConfiguration
-    private let onPreferredHeightChange: () -> Void
 
     init(
         configuration: AppConfiguration,
         server: TCPViewerMCPHTTPServer = .shared,
-        installConfiguration: TCPViewerMCPInstallConfiguration = TCPViewerMCPInstallConfiguration(),
-        onPreferredHeightChange: @escaping () -> Void = {}
+        installConfiguration: TCPViewerMCPInstallConfiguration = TCPViewerMCPInstallConfiguration()
     ) {
         self.configuration = configuration
         self.server = server
         self.installConfiguration = installConfiguration
-        self.onPreferredHeightChange = onPreferredHeightChange
         self._isServerEnabled = State(initialValue: configuration.isMCPServerEnabled)
         self._redactsSensitiveData = State(initialValue: configuration.mcpRedactsSensitiveData)
         self._isLicenseAuthorized = State(initialValue: TCPViewerLicenseService.shared.isLicenseAuthorized)
@@ -47,18 +44,15 @@ struct TCPViewerMCPSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            serverSection
-            Divider()
-            privacySection
-            Divider()
-            aboutSection
+        TCPViewerSettingsScrollPane {
+            VStack(alignment: .leading, spacing: 22) {
+                serverSection
+                Divider()
+                privacySection
+                Divider()
+                aboutSection
+            }
         }
-        .frame(width: TCPViewerSettingsLayout.paneWidth, alignment: .leading)
-        .padding(.vertical, 26)
-        .padding(.horizontal, TCPViewerSettingsLayout.horizontalPadding)
-        .frame(width: TCPViewerSettingsLayout.windowWidth)
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             refreshState()
             startObserving()
@@ -71,28 +65,20 @@ struct TCPViewerMCPSettingsView: View {
         }
         .onChange(of: redactsSensitiveData) { _, newValue in
             configuration.mcpRedactsSensitiveData = newValue
-            requestPreferredHeightUpdate()
-        }
-        .onChange(of: selectedClient) { _, _ in
-            requestPreferredHeightUpdate()
-        }
-        .onChange(of: isLicenseAuthorized) { _, _ in
-            requestPreferredHeightUpdate()
-        }
-        .onChange(of: serverState) { _, _ in
-            requestPreferredHeightUpdate()
         }
     }
 
     private var serverSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("MCP Server")
+            TCPViewerSettingsText("MCP Server")
                 .font(.title3.weight(.semibold))
 
             HStack(spacing: 10) {
-                Toggle("Enable MCP Server", isOn: $isServerEnabled)
-                    .font(.body.weight(.medium))
-                    .disabled(!isLicenseAuthorized)
+                Toggle(isOn: $isServerEnabled) {
+                    TCPViewerSettingsText("Enable MCP Server")
+                }
+                .font(.body.weight(.medium))
+                .disabled(!isLicenseAuthorized)
 
                 Spacer()
 
@@ -103,7 +89,7 @@ struct TCPViewerMCPSettingsView: View {
                 }
             }
 
-            Text("Start a secure local HTTP bridge for Model Context Protocol clients. MCP clients authenticate through a private per-launch key.")
+            TCPViewerSettingsText("Start a secure local HTTP bridge for Model Context Protocol clients. MCP clients authenticate through a private per-launch key.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -123,7 +109,7 @@ struct TCPViewerMCPSettingsView: View {
                 }
             }
 
-            Text("MCP Configuration")
+            TCPViewerSettingsText("MCP Configuration")
                 .font(.callout.weight(.semibold))
                 .padding(.top, 4)
 
@@ -183,22 +169,17 @@ struct TCPViewerMCPSettingsView: View {
         configurationHeight - (TCPViewerMCPSettingsLayout.configurationPadding * 2)
     }
 
-    // Wait for SwiftUI to apply the new layout before AppKit reads the fitting size.
-    private func requestPreferredHeightUpdate() {
-        DispatchQueue.main.async {
-            onPreferredHeightChange()
-        }
-    }
-
     private var privacySection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Privacy")
+            TCPViewerSettingsText("Privacy")
                 .font(.title3.weight(.semibold))
 
-            Toggle("Redact Sensitive Data Before Sending to AI", isOn: $redactsSensitiveData)
-                .font(.body.weight(.medium))
+            Toggle(isOn: $redactsSensitiveData) {
+                TCPViewerSettingsText("Redact Sensitive Data Before Sending to AI")
+            }
+            .font(.body.weight(.medium))
 
-            Text("Scrubs authorization headers, cookies, credentials, private keys, tokens, and sensitive query or body fields from packet summaries and decoded details.")
+            TCPViewerSettingsText("Scrubs authorization headers, cookies, credentials, private keys, tokens, and sensitive query or body fields from packet summaries and decoded details.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -216,10 +197,10 @@ struct TCPViewerMCPSettingsView: View {
 
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("About MCP Integration")
+            TCPViewerSettingsText("About MCP Integration")
                 .font(.callout.weight(.semibold))
 
-            Text("AI assistants can query packets with multiple filters, inspect decoded protocol details, summarize traffic, list streams and interfaces, export PCAP or PCAPNG selections, reveal packets, and control live capture. Every scan and response is bounded for large captures.")
+            TCPViewerSettingsText("AI assistants can query packets with multiple filters, inspect decoded protocol details, summarize traffic, list streams and interfaces, export PCAP or PCAPNG selections, reveal packets, and control live capture. Every scan and response is bounded for large captures.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

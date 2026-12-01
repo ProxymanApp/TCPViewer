@@ -8,153 +8,236 @@
 import AppKit
 import SwiftUI
 
-enum TCPViewerSettingsTab: String {
-    case privacy = "Privacy"
-    case appearance = "Appearance"
-    case helperTool = "Helper Tool"
-    case tlsDecryption = "TLS"
-    case mcp = "MCP"
-    case moreApps = "More Apps"
-}
-
+/// TCP Viewer › Settings…: a searchable sidebar of grouped panes with back/forward history.
 final class TCPViewerSettingsWindowController: NSWindowController {
-    private static let frameAutosaveName = "TCPViewer.SettingsWindow"
+    private static let frameAutosaveName = "TCPViewer.SettingsSidebarWindow"
+    private static let historyItemIdentifier = NSToolbarItem.Identifier("TCPViewer.Settings.History")
 
-    private let tabViewController = TCPViewerSettingsTabViewController()
-    private var tabChromeHeight: CGFloat = 112
+    private var navigation = TCPViewerSettingsNavigation()
+    private let splitViewController = NSSplitViewController()
+    private let sidebar = TCPViewerSettingsSidebarViewController()
+    private let detail: TCPViewerSettingsDetailViewController
+    private let historyControl = NSSegmentedControl()
 
     init(
         configuration: AppConfiguration,
         networkHelperToolManager: any TCPViewerNetworkHelperToolManaging
     ) {
-        var resizeForContentChange: (() -> Void)?
-
-        tabViewController.title = "Settings"
-        tabViewController.tabStyle = .toolbar
-        tabViewController.addTabViewItem(Self.makeTab(
-            tab: .privacy,
-            systemImage: "person.fill",
-            viewController: Self.makeHostingController(rootView: TCPViewerPrivacySettingsView(configuration: configuration))
-        ))
-        tabViewController.addTabViewItem(Self.makeTab(
-            tab: .appearance,
-            systemImage: "paintbrush.pointed.fill",
-            viewController: Self.makeHostingController(rootView: TCPViewerAppearanceSettingsView(configuration: configuration))
-        ))
-        tabViewController.addTabViewItem(Self.makeTab(
-            tab: .helperTool,
-            systemImage: "wrench.and.screwdriver.fill",
-            viewController: Self.makeHostingController(rootView: TCPViewerHelperToolSettingsView(manager: networkHelperToolManager))
-        ))
-        tabViewController.addTabViewItem(Self.makeTab(
-            tab: .tlsDecryption,
-            systemImage: "lock.open.fill",
-            viewController: Self.makeHostingController(rootView: TCPViewerTLSDecryptionSettingsView(
-                onPreferredHeightChange: {
-                    resizeForContentChange?()
-                }
-            ))
-        ))
-        tabViewController.addTabViewItem(Self.makeTab(
-            tab: .mcp,
-            systemImage: "cpu.fill",
-            viewController: Self.makeHostingController(rootView: TCPViewerMCPSettingsView(
-                configuration: configuration,
-                onPreferredHeightChange: {
-                    resizeForContentChange?()
-                }
-            ))
-        ))
-        tabViewController.addTabViewItem(Self.makeTab(
-            tab: .moreApps,
-            systemImage: "square.grid.2x2.fill",
-            viewController: Self.makeHostingController(rootView: TCPViewerMoreAppsSettingsView())
-        ))
-
-        let window = NSWindow(contentViewController: tabViewController)
-        window.title = "Settings"
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.setContentSize(NSSize(width: TCPViewerSettingsLayout.windowWidth, height: 500))
-        window.contentMinSize = NSSize(width: TCPViewerSettingsLayout.windowWidth, height: 1)
-        window.contentMaxSize = NSSize(width: TCPViewerSettingsLayout.windowWidth, height: CGFloat.greatestFiniteMagnitude)
-        if #available(macOS 11.0, *) {
-            window.toolbarStyle = .preference
+        detail = TCPViewerSettingsDetailViewController { pane in
+            Self.makePaneView(pane, configuration: configuration, networkHelperToolManager: networkHelperToolManager)
         }
+
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.minimumThickness = 200
+        sidebarItem.maximumThickness = 280
+        sidebarItem.canCollapse = false
+        splitViewController.addSplitViewItem(sidebarItem)
+        let detailItem = NSSplitViewItem(viewController: detail)
+        detailItem.minimumThickness = 520
+        splitViewController.addSplitViewItem(detailItem)
+
+        let window = TCPViewerSettingsWindow(contentViewController: splitViewController)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.setContentSize(NSSize(width: 880, height: 640))
+        window.contentMinSize = NSSize(width: 760, height: 480)
 
         super.init(window: window)
-        resizeForContentChange = { [weak self] in
-            self?.resizeWindowToSelectedTab()
+        sidebar.delegate = self
+        window.shortcutHandler = { [weak self] event in
+            self?.handleShortcut(event) ?? false
         }
-        tabViewController.onSelectionChanged = { [weak self] in
-            self?.resizeWindowToSelectedTab()
-        }
-        resizeWindowToSelectedTab()
+        setupToolbar(in: window)
+        render()
+        window.initialFirstResponder = sidebar.initialFirstResponder
         TCPViewerUI.restoreWindowFrameOrCenter(window, autosaveName: Self.frameAutosaveName)
-        resizeWindowToSelectedTab()
-    }
-
-    // Bring a pane forward, e.g. TLS when the user asks to add a key log from a capture window.
-    func select(_ tab: TCPViewerSettingsTab) {
-        guard let index = tabViewController.tabViewItems.firstIndex(where: { $0.label == tab.rawValue }) else { return }
-        tabViewController.selectedTabViewItemIndex = index
-    }
-
-    private static func makeHostingController<Content: View>(rootView: Content) -> NSViewController {
-        let controller = NSHostingController(rootView: rootView)
-        controller.view.frame.size.width = TCPViewerSettingsLayout.windowWidth
-        return controller
-    }
-
-    // Tabs take their titles from TCPViewerSettingsTab, so select(_:) always finds them.
-    private static func makeTab(
-        tab: TCPViewerSettingsTab,
-        systemImage: String,
-        viewController: NSViewController
-    ) -> NSTabViewItem {
-        let item = NSTabViewItem(viewController: viewController)
-        item.label = tab.rawValue
-        item.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: tab.rawValue)
-        return item
-    }
-
-    private func resizeWindowToSelectedTab() {
-        guard let window, let selectedView = tabViewController.tabView.selectedTabViewItem?.view else {
-            return
-        }
-
-        window.title = "Settings"
-        tabViewController.view.layoutSubtreeIfNeeded()
-        selectedView.layoutSubtreeIfNeeded()
-        if selectedView.frame.height > 0 {
-            tabChromeHeight = max(0, tabViewController.view.bounds.height - selectedView.frame.height)
-        }
-
-        let selectedHeight = selectedView.fittingSize.height
-        let targetContentHeight = ceil(selectedHeight + tabChromeHeight)
-        var targetFrame = window.frameRect(forContentRect: NSRect(
-            origin: .zero,
-            size: NSSize(width: TCPViewerSettingsLayout.windowWidth, height: targetContentHeight)
-        ))
-        targetFrame.origin.x = window.frame.origin.x
-        targetFrame.origin.y = window.frame.maxY - targetFrame.height
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            window.setFrame(targetFrame, display: true, animate: false)
-        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    // Bring a pane forward, e.g. TLS when the user asks to add a key log from a capture window.
+    func select(_ pane: TCPViewerSettingsPane) {
+        navigation.show(pane)
+        render()
+    }
+
+    // Build a pane's SwiftUI content once; the detail controller keeps it for the window's lifetime.
+    private static func makePaneView(
+        _ pane: TCPViewerSettingsPane,
+        configuration: AppConfiguration,
+        networkHelperToolManager: any TCPViewerNetworkHelperToolManaging
+    ) -> AnyView {
+        switch pane {
+        case .appearance:
+            AnyView(TCPViewerAppearanceSettingsView(configuration: configuration))
+        case .privacy:
+            AnyView(TCPViewerPrivacySettingsView(configuration: configuration))
+        case .helperTool:
+            AnyView(TCPViewerHelperToolSettingsView(manager: networkHelperToolManager))
+        case .tlsDecryption:
+            AnyView(TCPViewerTLSDecryptionSettingsView())
+        case .mcp:
+            AnyView(TCPViewerMCPSettingsView(configuration: configuration))
+        case .moreApps:
+            AnyView(TCPViewerMoreAppsSettingsView())
+        }
+    }
+
+    // Push the navigation state to the sidebar, the detail pane, the title and the history buttons.
+    private func render() {
+        sidebar.render(.init(
+            rows: navigation.sidebarRows,
+            selectedPane: navigation.selectedPane,
+            query: navigation.query
+        ))
+        detail.show(navigation.selectedPane, query: navigation.query)
+        window?.title = navigation.selectedPane.title
+        historyControl.setEnabled(navigation.canGoBack, forSegment: 0)
+        historyControl.setEnabled(navigation.canGoForward, forSegment: 1)
+    }
+
+    // Back/forward sit at the leading edge of the content area, before the pane title.
+    private func setupToolbar(in window: NSWindow) {
+        historyControl.segmentCount = 2
+        historyControl.trackingMode = .momentary
+        historyControl.segmentStyle = .separated
+        historyControl.setImage(NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back"), forSegment: 0)
+        historyControl.setImage(NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: "Forward"), forSegment: 1)
+        historyControl.setToolTip("Back (⌘[)", forSegment: 0)
+        historyControl.setToolTip("Forward (⌘])", forSegment: 1)
+        historyControl.target = self
+        historyControl.action = #selector(historyControlClicked(_:))
+
+        let toolbar = NSToolbar(identifier: "TCPViewer.SettingsToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+    }
+
+    // Segment 0 goes back, segment 1 goes forward.
+    @objc private func historyControlClicked(_ sender: NSSegmentedControl) {
+        if sender.selectedSegment == 0 {
+            navigation.goBack()
+        } else {
+            navigation.goForward()
+        }
+        render()
+    }
+
+    // ⌘F searches, ⌘[ and ⌘] go back and forward, as in Device MCP and System Settings.
+    private func handleShortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return false }
+        switch event.charactersIgnoringModifiers {
+        case "f":
+            sidebar.focusSearchField()
+        case "[":
+            navigation.goBack()
+            render()
+        case "]":
+            navigation.goForward()
+            render()
+        default:
+            return false
+        }
+        return true
+    }
 }
 
-private final class TCPViewerSettingsTabViewController: NSTabViewController {
-    var onSelectionChanged: (() -> Void)?
+extension TCPViewerSettingsWindowController: TCPViewerSettingsSidebarViewControllerDelegate {
+    func settingsSidebar(_ sidebar: TCPViewerSettingsSidebarViewController, didChangeQuery query: String) {
+        navigation.updateQuery(query)
+        render()
+    }
 
-    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        super.tabView(tabView, didSelect: tabViewItem)
-        onSelectionChanged?()
+    func settingsSidebar(_ sidebar: TCPViewerSettingsSidebarViewController, didSelect pane: TCPViewerSettingsPane) {
+        navigation.select(pane)
+        render()
+    }
+}
+
+extension TCPViewerSettingsWindowController: NSToolbarDelegate {
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.sidebarTrackingSeparator, Self.historyItemIdentifier]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        guard itemIdentifier == Self.historyItemIdentifier else { return nil }
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.view = historyControl
+        item.label = "Back/Forward"
+        item.isNavigational = true
+        item.autovalidates = false
+        return item
+    }
+}
+
+/// Lets the window controller claim Settings shortcuts before the main menu (whose ⌘F filters packets).
+private final class TCPViewerSettingsWindow: NSWindow {
+    var shortcutHandler: ((NSEvent) -> Bool)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if shortcutHandler?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// Shows one pane at a time. Each pane's hosting controller is made once, so its state survives switching panes.
+private final class TCPViewerSettingsDetailViewController: NSViewController {
+    private let makeContent: (TCPViewerSettingsPane) -> AnyView
+    private var contents: [TCPViewerSettingsPane: AnyView] = [:]
+    private var controllers: [TCPViewerSettingsPane: NSHostingController<TCPViewerSettingsPaneHost>] = [:]
+    private weak var visibleController: NSViewController?
+
+    init(makeContent: @escaping (TCPViewerSettingsPane) -> AnyView) {
+        self.makeContent = makeContent
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 660, height: 600))
+    }
+
+    // Swap in the pane, then pass it the query; a new root with the same content keeps the pane's SwiftUI state.
+    func show(_ pane: TCPViewerSettingsPane, query: String) {
+        let content = contents[pane] ?? makeContent(pane)
+        contents[pane] = content
+        let host = TCPViewerSettingsPaneHost(query: query, content: content)
+
+        let controller: NSHostingController<TCPViewerSettingsPaneHost>
+        if let existing = controllers[pane] {
+            controller = existing
+            controller.rootView = host
+        } else {
+            controller = NSHostingController(rootView: host)
+            // Panes scroll inside the window; they must not size it.
+            controller.sizingOptions = []
+            controllers[pane] = controller
+        }
+
+        guard visibleController !== controller else { return }
+        visibleController?.view.removeFromSuperview()
+        visibleController?.removeFromParent()
+        addChild(controller)
+        controller.view.frame = view.bounds
+        controller.view.autoresizingMask = [.width, .height]
+        view.addSubview(controller.view)
+        visibleController = controller
     }
 }
