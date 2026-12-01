@@ -50,6 +50,43 @@ struct TCPViewerMCPCommandRouterTests {
         }
     }
 
+    // Devices are listed, started and stopped by the id list_devices returns; redaction leaves those fields intact.
+    @Test func routesDeviceListStartAndStop() async throws {
+        let emulator = AndroidDevice(serial: "emulator-5554", connectionState: .ready, isUSB: false,
+                                     name: "Pixel 10 Pro 2", model: nil, osVersion: "16", rootAccess: .su)
+        let source = TCPViewerMCPFakeDataSource()
+        source.deviceList = TCPViewerMCPDeviceList(iOS: nil, android: AndroidDeviceInventory(tools: .ready, devices: [emulator]))
+        let router = makeRouter(source: source, redactsSensitiveData: { true })
+
+        let list = await routeMCP(router, command: .listDevices)
+        #expect(list.success)
+        #expect(list.value("count") == .int(1))
+        let device = try #require(list.value("devices")?.arrayValue?.first?.objectValue)
+        #expect(device["id"] == .string("emulator-5554"))
+        #expect(device["status"] == .string("ready"))
+        let redacted = TCPViewerMCPSensitiveDataRedactor().redact(.object(list.data ?? [:]))
+        #expect(redacted == .object(list.data ?? [:]))
+
+        let start = await routeMCP(router, command: .startDeviceCapture, params: ["device_id": .string(" emulator-5554 ")])
+        #expect(start.success)
+        #expect(start.value("device_id") == .string("emulator-5554"))
+        #expect(start.value("capturing") == .bool(true))
+        #expect(source.startedDeviceID == "emulator-5554")
+
+        let stop = await routeMCP(router, command: .stopDeviceCapture, params: ["device_id": .string("emulator-5554")])
+        #expect(stop.value("capturing") == .bool(false))
+        #expect(source.stoppedDeviceID == "emulator-5554")
+
+        let missing = await routeMCP(router, command: .startDeviceCapture)
+        #expect(!missing.success)
+        #expect(missing.error?.contains("device_id is required") == true)
+
+        // What the device needs from the user reaches the agent unchanged.
+        source.controlError = TCPViewerMCPDataSourceError.invalidState("Unlock Pixel 10 Pro 2 and tap Allow when it asks to allow USB debugging from this Mac.")
+        let blocked = await routeMCP(router, command: .startDeviceCapture, params: ["device_id": .string("emulator-5554")])
+        #expect(blocked.error == "Unlock Pixel 10 Pro 2 and tap Allow when it asks to allow USB debugging from this Mac.")
+    }
+
     @Test func routesEveryReadActionWithRedactionEnabled() async throws {
         let source = TCPViewerMCPFakeDataSource()
         let router = makeRouter(source: source, redactsSensitiveData: { true })

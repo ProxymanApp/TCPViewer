@@ -17,6 +17,10 @@ When TCP Viewer is closed, `--help`, `--version`, argument validation, and `app 
 tcpviewer-cli app status
 tcpviewer-cli interfaces list
 
+tcpviewer-cli devices list
+tcpviewer-cli devices start DEVICE_ID
+tcpviewer-cli devices stop DEVICE_ID
+
 tcpviewer-cli capture status
 tcpviewer-cli capture start --interface ID [--bpf EXPRESSION]
 tcpviewer-cli capture pause
@@ -50,9 +54,24 @@ tcpviewer-cli settings reset KEY
 tcpviewer-cli settings reset --all --yes
 ```
 
-Every leaf command accepts `--output json|text`, `--pretty`, and `--timeout SECONDS`. The normal timeout is 30 seconds. License commands use 60 seconds; import, export, and stream follow use 300 seconds. A timed-out long operation may still finish in the app.
+Every leaf command accepts `--output json|text`, `--pretty`, and `--timeout SECONDS`. The normal timeout is 30 seconds. License commands and `devices start` use 60 seconds; import, export, and stream follow use 300 seconds. A timed-out long operation may still finish in the app.
 
 Start begins a new capture and clears the active packet workspace. `--bpf` is a persistent libpcap capture filter for future traffic, not a query over packets already captured.
+
+## Connected devices
+
+`devices` captures an iPhone or iPad plugged in over USB (iOS/iPadOS 27 or later) or an Android phone or emulator that adb sees, next to this Mac's traffic:
+
+```bash
+tcpviewer-cli devices list --pretty
+tcpviewer-cli devices start emulator-5554
+tcpviewer-cli packets list --filter 'interface:equals:adb:emulator-5554' --limit 20
+tcpviewer-cli devices stop emulator-5554
+```
+
+`devices list` reads both device lists fresh, starting adb's server if needed. Each device's `id` is its UDID or adb serial. Its `status` is `ready` when it can be captured now; otherwise a code such as `not_trusted`, `developer_mode_off`, `usb_debugging_not_allowed`, or `needs_root` comes with a `message` saying what to do on the device or Mac. `capture_interface_id` (`rvi@<UDID>` or `adb:<serial>`) is the `interface_id` the device's packets carry.
+
+`devices start` adds the device to the running capture without clearing packets. When nothing is capturing, this Mac's capture starts first and clears the packet workspace, like `capture start`. It returns once the device is captured, or fails with the device's message. `devices stop` stops one device; `capture stop` stops everything. Both accept `--tab-id` to target the live tab. See [MCP commands](MCP.md#connected-devices) for every field and status.
 
 Packet byte output defaults to base64. Use `--encoding hex` only when a hexadecimal representation is more convenient.
 

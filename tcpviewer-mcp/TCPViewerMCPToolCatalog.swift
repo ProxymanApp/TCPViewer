@@ -27,6 +27,31 @@ enum TCPViewerMCPToolCatalog {
             description: "List capture interfaces, addresses, availability, permissions, capabilities, and current selection.",
             properties: [:]
         ),
+        readOnlyTool(
+            .listDevices,
+            title: "List Connected Devices",
+            description: "List iPhones and iPads connected over USB, and Android phones and emulators that adb sees, read fresh (starting adb's server if needed). Each device has an id for start_device_capture and a status: \"ready\" when it can be captured now, otherwise a code such as not_trusted, developer_mode_off, os_too_old, usb_debugging_not_allowed, offline, wifi_debugging, needs_root, xcode_missing, or adb_missing, with a message telling the user what to do on the device or Mac. It also reports whether the target tab captures the device and the capture_interface_id that its packets carry as interface_id. iPhones and iPads need iOS/iPadOS 27 or later; Android devices need root (an emulator with a Google APIs image, or a rooted phone).",
+            properties: [:]
+        ),
+        controlTool(
+            .startDeviceCapture,
+            title: "Start Device Capture",
+            description: "Capture a device from list_devices alongside this Mac: an iPhone or iPad through its Remote Virtual Interface, or an Android device through tcpdump over adb. The device joins the running live capture without clearing packets. When nothing is capturing, this Mac's capture starts first, which begins a new capture like start_capture. Waits until the device is captured (about 25 seconds at most), or fails with what the user must do first, such as trusting this Mac, turning on Developer Mode, or allowing USB debugging. Needs the live tab. Its packets carry the device's capture_interface_id as interface_id; read only them with a query_packets filter on the interface field.",
+            properties: [
+                "device_id": stringProperty("Device id from list_devices: an iPhone or iPad UDID, or an adb serial.", maximumLength: 256),
+            ],
+            required: ["device_id"],
+            destructive: true
+        ),
+        controlTool(
+            .stopDeviceCapture,
+            title: "Stop Device Capture",
+            description: "Stop capturing one device that start_device_capture or TCP Viewer started. This Mac's capture and other devices carry on, and the device's packets stay. Use stop_capture to stop everything.",
+            properties: [
+                "device_id": stringProperty("Device id from list_devices.", maximumLength: 256),
+            ],
+            required: ["device_id"]
+        ),
         Tool(
             name: TCPViewerMCPCommand.queryPackets.rawValue,
             title: "Query Packets",

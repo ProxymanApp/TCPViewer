@@ -238,6 +238,8 @@ final class TCPViewerRootViewController: NSViewController {
     private var endpointStatisticsWindowController: EndpointStatisticsWindowController?
     private var pendingFollowStreamReveal: PendingFollowStreamReveal?
     private var pendingSourceListReveal: PacketSourceListSelection?
+    /// Devices MCP or tcpviewer-cli is starting: their packets don't replace what the pane shows.
+    private var automationDeviceIDs: Set<String> = []
     private var loadedOverviewViewController: CaptureOverviewViewController?
     private var overviewViewController: CaptureOverviewViewController {
         if let loadedOverviewViewController { return loadedOverviewViewController }
@@ -501,6 +503,79 @@ final class TCPViewerRootViewController: NSViewController {
     private func startCapture(of device: PacketSourceDevice) {
         viewModel.selectWorkspaceMode(.device)
         deviceCaptureViewController.startCapture(deviceID: device.id)
+    }
+
+    // MARK: Device capture for MCP and tcpviewer-cli
+
+    /// Whether this pane's Device page captures the device now.
+    func isCapturingDevice(id: String) -> Bool {
+        loadedDeviceCaptureViewController?.isCapturing(deviceID: id) ?? false
+    }
+
+    /// Starts a connected device as its Device page's Start does, without changing what the pane shows, and completes
+    /// once the device joined the capture, or with why it couldn't (trust, Developer Mode, USB debugging, root…).
+    func startDeviceCaptureForAutomation(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        let controller = deviceCaptureViewController
+        guard !controller.isCapturing(deviceID: deviceID) else {
+            completion(.success(()))
+            return
+        }
+        automationDeviceIDs.insert(deviceID)
+        controller.startCapture(deviceID: deviceID)
+        // A start moves the guide to Starting at once; still Ready means another device's start holds the guide.
+        if controller.captureProgress(deviceID: deviceID) == .idle {
+            automationDeviceIDs.remove(deviceID)
+            completion(.failure(DeviceCaptureError(message: "Another device is still starting. Try again in a moment.")))
+            return
+        }
+        waitForDeviceCapture(deviceID, isDone: { $0 == .capturing }, deadline: .now() + 25) { [weak self] result in
+            self?.automationDeviceIDs.remove(deviceID)
+            completion(result)
+        }
+    }
+
+    /// Stops one device the way its Device page's Stop Capture does; this Mac and the other devices carry on.
+    func stopDeviceCaptureForAutomation(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let controller = loadedDeviceCaptureViewController, controller.isCapturing(deviceID: deviceID) else {
+            completion(.failure(DeviceCaptureError(message: "This tab isn't capturing the device \(deviceID).")))
+            return
+        }
+        controller.stopCapture(deviceID: deviceID)
+        waitForDeviceCapture(deviceID, isDone: { $0 != .capturing }, deadline: .now() + 10, completion: completion)
+    }
+
+    // A device start finishes over several callbacks (rvictl or adb, then the capture), so poll this one bounded
+    // operation, the way automation waits for the capture phase.
+    private func waitForDeviceCapture(
+        _ deviceID: String,
+        isDone: @escaping (DeviceCaptureProgress) -> Bool,
+        deadline: DispatchTime,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        let progress = loadedDeviceCaptureViewController?.captureProgress(deviceID: deviceID) ?? .idle
+        if isDone(progress) {
+            completion(.success(()))
+            return
+        }
+        if case .blocked(let message) = progress {
+            completion(.failure(DeviceCaptureError(message: message)))
+            return
+        }
+        if case .failed(let message) = progress {
+            completion(.failure(DeviceCaptureError(message: message)))
+            return
+        }
+        guard DispatchTime.now() < deadline else {
+            completion(.failure(DeviceCaptureError(message: "The device didn't finish in time. Its Device page in TCP Viewer shows where it stands.")))
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else {
+                completion(.failure(DeviceCaptureError(message: "The TCP Viewer window closed.")))
+                return
+            }
+            self.waitForDeviceCapture(deviceID, isDone: isDone, deadline: deadline, completion: completion)
+        }
     }
 
     func toggleInspector() {
@@ -1708,7 +1783,9 @@ extension TCPViewerRootViewController: CaptureOverviewViewControllerDelegate, De
     private func finishDeviceCapture(_ device: PacketSourceDevice, error: TCPViewerCoreError?, controller: DeviceCaptureViewController?) {
         guard let error else {
             controller?.captureDidStart(for: device)
-            viewModel.showDevicePackets(device)
+            if !automationDeviceIDs.contains(device.id) {
+                viewModel.showDevicePackets(device)
+            }
             return
         }
         controller?.captureDidFail(for: device, message: error.message)

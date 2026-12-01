@@ -117,6 +117,19 @@ final class DeviceCaptureViewController: NSViewController {
         viewModel.isCapturing(udid: deviceID) || androidViewModel.isCapturing(serial: deviceID)
     }
 
+    /// Where the device's capture stands, for automation waiting on a start or stop. The guides track one device
+    /// each, so a device the guide no longer shows (the user picked another) reads as still starting.
+    func captureProgress(deviceID: String) -> DeviceCaptureProgress {
+        if isCapturing(deviceID: deviceID) { return .capturing }
+        if androidViewModel.knowsDevice(serial: deviceID) {
+            return androidViewModel.stage.device?.serial == deviceID ? androidViewModel.stage.captureProgress : .starting
+        }
+        if viewModel.devices.contains(where: { $0.udid == deviceID }) {
+            return viewModel.stage.device?.udid == deviceID ? viewModel.stage.captureProgress : .starting
+        }
+        return .blocked("No connected device has the ID \(deviceID).")
+    }
+
     /// Shows the device's guide and starts capturing it when the guide would offer Start; otherwise the
     /// guide shows the step in the way (Trust, Developer Mode, USB debugging…).
     func startCapture(deviceID: String) {

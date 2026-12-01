@@ -220,6 +220,19 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
             withSnapshot(completion: completion) { snapshot, redactsSensitiveData in
                 .success(self.interfaceList(snapshot, redactsSensitiveData: redactsSensitiveData))
             }
+        case .listDevices:
+            withDataSource(completion: completion) { source in
+                source.mcpListDevices { result in
+                    DispatchQueue.main.async {
+                        switch result {
+                        case .success(let list): completion(.success(TCPViewerMCPDeviceCapture.data(list)))
+                        case .failure(let error): completion(self.failure(error))
+                        }
+                    }
+                }
+            }
+        case .startDeviceCapture, .stopDeviceCapture:
+            controlDeviceCapture(request, start: command == .startDeviceCapture, completion: completion)
         case .queryPackets:
             queryPackets(request, completion: completion)
         case .summarizeCapture:
@@ -543,6 +556,48 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
                 source.mcpStopCapture(completion: controlCompletion)
             default:
                 completion(self.failure(TCPViewerMCPCommandRouterError.invalidParameter("Unsupported capture action.")))
+            }
+        }
+    }
+
+    // Start or stop one connected device by the ID list_devices returned; both wait for the device to settle.
+    private func controlDeviceCapture(
+        _ request: TCPViewerMCPRequest,
+        start: Bool,
+        completion: @escaping (TCPViewerMCPResponse) -> Void
+    ) {
+        let deviceID: String
+        do {
+            let value = try optionalString(request.value("device_id"), named: "device_id", maximumByteCount: 256)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let value, !value.isEmpty, !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                throw TCPViewerMCPCommandRouterError.invalidParameter("device_id is required. Use an id from list_devices.")
+            }
+            deviceID = value
+        } catch {
+            completion(failure(error))
+            return
+        }
+        withDataSource(completion: completion) { source in
+            let done: (Result<Void, Error>) -> Void = { result in
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success:
+                        completion(.success([
+                            "action": .string(start ? TCPViewerMCPCommand.startDeviceCapture.rawValue : TCPViewerMCPCommand.stopDeviceCapture.rawValue),
+                            "completed": .bool(true),
+                            "device_id": .string(deviceID),
+                            "capturing": .bool(start),
+                        ]))
+                    case .failure(let error):
+                        completion(self.failure(error))
+                    }
+                }
+            }
+            if start {
+                source.mcpStartDeviceCapture(deviceID: deviceID, completion: done)
+            } else {
+                source.mcpStopDeviceCapture(deviceID: deviceID, completion: done)
             }
         }
     }
