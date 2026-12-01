@@ -89,6 +89,7 @@ extension AppDelegate: TCPViewerBugReportResponder {
         }
     }
 
+    // Whether the TLS key log is set and readable; never its path.
     static func describe(_ status: TLSKeyLogStatus) -> String {
         switch status {
         case .notConfigured: "not configured"
@@ -118,6 +119,7 @@ final class TCPViewerAppLogObserver {
         observers.forEach(notificationCenter.removeObserver)
     }
 
+    /// Starts listening; call once at launch, before the device monitors start.
     func start() {
         guard observers.isEmpty else { return }
         observe(TCPViewerLicenseService.statusDidChangeNotification, category: "license") {
@@ -126,13 +128,16 @@ final class TCPViewerAppLogObserver {
             case .unauthorized(let error): "not activated: \(String(describing: error))"
             }
         }
-        observe(IOSDeviceMonitor.didChangeNotification, category: "devices") {
+        observe(IOSDeviceMonitor.didChangeNotification, category: "devices") { [log] in
             guard let inventory = IOSDeviceMonitor.shared.inventory else { return "iPhone tools not checked" }
+            // Remembered for the launch: a status line can still name a device after it's unplugged.
+            log.register(BugReportDiagnostics.knownValues(ios: inventory, android: nil))
             let devices = inventory.devices.map { "\(BugReportDiagnostics.tag($0)) \($0.platformName) \($0.osVersion ?? "?")" }
             return "iPhone tools \(String(describing: inventory.tools)); \(devices.isEmpty ? "none" : devices.joined(separator: ", "))"
         }
-        observe(AndroidDeviceMonitor.didChangeNotification, category: "devices") {
+        observe(AndroidDeviceMonitor.didChangeNotification, category: "devices") { [log] in
             guard let inventory = AndroidDeviceMonitor.shared.inventory else { return "Android tools not checked" }
+            log.register(BugReportDiagnostics.knownValues(ios: nil, android: inventory))
             let devices = inventory.devices.map { "\(BugReportDiagnostics.tag($0)) \(String(describing: $0.connectionState))" }
             return "Android tools \(String(describing: inventory.tools)); \(devices.isEmpty ? "none" : devices.joined(separator: ", "))"
         }

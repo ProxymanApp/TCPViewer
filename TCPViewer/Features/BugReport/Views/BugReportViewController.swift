@@ -61,6 +61,7 @@ final class BugReportViewController: NSViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // The form and Report Sent, one shown at a time, at a fixed width.
     override func loadView() {
         let root = NSStackView(views: [makeForm(), makeSent()])
         root.orientation = .vertical
@@ -85,6 +86,7 @@ final class BugReportViewController: NSViewController {
 
     // MARK: Form
 
+    // The fields, then a separator and the button bar.
     private func makeForm() -> NSView {
         let fields = NSStackView(views: [
             makeHeader(),
@@ -114,6 +116,7 @@ final class BugReportViewController: NSViewController {
         return formView
     }
 
+    // The ladybug in its red circle, the title and the subtitle.
     private func makeHeader() -> NSView {
         let badge = NSView()
         badge.wantsLayer = true
@@ -146,6 +149,7 @@ final class BugReportViewController: NSViewController {
         return header
     }
 
+    // A plain-text editor in a rounded box, with a placeholder while it's empty.
     private func makeDescriptionEditor() -> NSView {
         descriptionTextView.font = .systemFont(ofSize: NSFont.systemFontSize)
         descriptionTextView.isRichText = false
@@ -193,6 +197,7 @@ final class BugReportViewController: NSViewController {
         return box
     }
 
+    // The reply address, with a gray placeholder.
     private func makeEmailField() -> NSView {
         emailField.bezelStyle = .roundedBezel
         emailField.placeholderString = "you@example.com"
@@ -202,6 +207,7 @@ final class BugReportViewController: NSViewController {
         return emailField
     }
 
+    // A horizontal strip of tiles that takes dropped files: the screenshot spinner, the attachments, then Take Screenshot and Add.
     private func makeAttachmentsStrip() -> NSView {
         attachmentsStack.orientation = .horizontal
         // Top-aligned: the tiles' names hang below their boxes, which line up with the Take Screenshot and Add boxes.
@@ -264,6 +270,7 @@ final class BugReportViewController: NSViewController {
         return dropView
     }
 
+    // Attach diagnostics, Show Files, and what the files hold.
     private func makeDiagnosticsRow() -> NSView {
         diagnosticsCheckbox.target = self
         diagnosticsCheckbox.action = #selector(diagnosticsToggled(_:))
@@ -289,6 +296,7 @@ final class BugReportViewController: NSViewController {
         return stack
     }
 
+    // The last problem, in red, hidden when there is none.
     private func makeErrorRow() -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Error")!)
         icon.contentTintColor = .systemRed
@@ -301,6 +309,7 @@ final class BugReportViewController: NSViewController {
         return errorRow
     }
 
+    // Open GitHub Issue on the left; progress, Cancel and Send on the right.
     private func makeButtonBar() -> NSView {
         gitHubButton.image = NSImage(systemSymbolName: "arrow.up.forward.square", accessibilityDescription: nil)
         gitHubButton.imagePosition = .imageLeading
@@ -358,6 +367,7 @@ final class BugReportViewController: NSViewController {
 
     // MARK: Sent
 
+    // Report Sent: a checkmark, the thanks and Done.
     private func makeSent() -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)!
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 44, weight: .regular))!)
@@ -383,6 +393,7 @@ final class BugReportViewController: NSViewController {
 
     // MARK: Rendering
 
+    // Shows the view model's state: the page, the fields' enabled state, the tiles, the error, progress and Send.
     private func render() {
         let sending = viewModel.isSending
         if viewModel.phase == .sent {
@@ -466,6 +477,7 @@ final class BugReportViewController: NSViewController {
 
     // MARK: Actions
 
+    // Attaches a new picture of the main window.
     private func takeScreenshotClicked() {
         guard let image = takeScreenshot() else {
             NSSound.beep()
@@ -474,6 +486,7 @@ final class BugReportViewController: NSViewController {
         viewModel.addScreenshot(image)
     }
 
+    // An open panel for images and videos, over the sheet.
     private func pickFiles() {
         guard let window = view.window else { return }
         let panel = NSOpenPanel()
@@ -512,6 +525,7 @@ final class BugReportViewController: NSViewController {
         close(keepFiles: false)
     }
 
+    // Ends the sheet; `keepFiles` keeps the attachments a while for a GitHub issue.
     private func close(keepFiles: Bool) {
         viewModel.close(keepFiles: keepFiles)
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { QLPreviewPanel.shared().orderOut(nil) }

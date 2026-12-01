@@ -44,6 +44,9 @@ struct BugReportSubmission: Equatable {
         }
     }
 
+    /// What every temporary file and folder of a report starts with, so a later sheet removes those a quit left.
+    static let temporaryPrefix = "TCPViewer-Bug-Report-"
+
     /// The server's limits.
     static let maxAttachmentBytes = 50 * 1024 * 1024
     static let maxAttachments = 10

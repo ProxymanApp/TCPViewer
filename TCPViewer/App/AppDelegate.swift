@@ -1008,6 +1008,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func performFactoryReset(uninstallHelperTool: Bool) {
         disableAutosavedWindowStateForFactoryReset()
+        // A log line written meanwhile would bring back the Logs folder the reset deletes.
+        TCPViewerAppLog.shared.setWritesEnabled(false)
         factoryResetService.reset(uninstallHelperTool: uninstallHelperTool) { [weak self] result in
             self?.handleFactoryResetResult(result, uninstallHelperTool: uninstallHelperTool)
         }
@@ -1025,6 +1027,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             prepareForFactoryResetTermination()
             NSApp.terminate(nil)
         case .failure(let error):
+            TCPViewerAppLog.shared.setWritesEnabled(true)
             showFactoryResetFailureAlert(error)
         }
     }

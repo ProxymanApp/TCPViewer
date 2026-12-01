@@ -16,10 +16,12 @@ struct TCPViewerRedactorTests {
 
     @Test func removesTheMacsOwnNamesAndHome() {
         #expect(redactor.redact("Noah Tran on Noah's MacBook Pro (noahs-macbook-pro)") == "[user] on [mac] ([mac])")
-        #expect(redactor.redact("opened /Users/noah/Downloads/home wifi.pcapng") == "opened ~/[path] wifi.pcapng")
+        // Folder and file names with spaces go whole, to the end of the line or a closing quote.
+        #expect(redactor.redact("opened /Users/noah/Documents/Acme Corp VPN/office capture.pcapng") == "opened ~/[path]")
+        #expect(redactor.redact("file \"/Users/noah/a b.pcap\" is missing") == "file \"~/[path]\" is missing")
         #expect(redactor.redact("log at ~/Library/Logs/x.log") == "log at ~/[path]")
         #expect(redactor.redact("/Users/someone/Desktop") == "~/[path]")
-        #expect(redactor.redact("/Volumes/Backup Disk/a.pcap") == "/Volumes/[volume] Disk/a.pcap")
+        #expect(redactor.redact("/Volumes/Backup Disk/a.pcap") == "/Volumes/[path]")
         // Whole words only: "noah" inside another word stays.
         #expect(redactor.redact("noahsark devices") == "noahsark devices")
     }
@@ -38,6 +40,8 @@ struct TCPViewerRedactorTests {
         #expect(redactor.redact("device 00008110-001A2B3C4D5E801E") == "device [UDID]")
         #expect(redactor.redact("license device 4F1C2E3D-1234-4ABC-9DEF-0123456789AB") == "license device [UUID]")
         #expect(redactor.redact("mac a4:83:e7:12:34:56") == "mac [MAC]")
+        #expect(redactor.redact("router 0:1a:2b:3:4d:5e (arp)") == "router [MAC] (arp)")
+        #expect(redactor.redact("adapter A4-83-E7-12-34-56") == "adapter [MAC]")
     }
 
     @Test func tellsAddressKindsApartAndKeepsLoopback() {

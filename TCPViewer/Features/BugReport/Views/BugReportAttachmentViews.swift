@@ -41,6 +41,7 @@ final class BugReportAttachmentTileView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // The thumbnail, the remove button over its corner and the name below it.
     private func setUp() {
         let size = ByteCountFormatter.string(fromByteCount: Int64(attachment.bytes), countStyle: .file)
         thumbnail.placeholderSymbol = attachment.media.isVideo ? "film" : "photo"

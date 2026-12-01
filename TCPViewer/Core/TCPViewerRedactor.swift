@@ -43,6 +43,7 @@ struct TCPViewerRedactor {
         Self.shapes.reduce(replaceKnown(in: text)) { $1.apply(to: $0) }
     }
 
+    // The known values, as whole words in any case, each by its replacement.
     private func replaceKnown(in text: String) -> String {
         guard let knownRegex else { return text }
         let ns = text as NSString
@@ -73,6 +74,7 @@ struct TCPViewerRedactor {
             self.init(pattern) { _ in fixed }
         }
 
+        /// `text` with every match replaced, from the end so earlier ranges stay valid.
         func apply(to text: String) -> String {
             let ns = text as NSString
             let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
@@ -96,14 +98,16 @@ struct TCPViewerRedactor {
         Shape(#"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b"#, "[UUID]"),
         Shape(#"\b[0-9A-F]{8}-[0-9A-F]{16}\b"#, "[UDID]"),
         Shape(#"\b[0-9A-F]{40}\b"#, "[UDID]"),
-        // Anything in a home folder (a capture's file name can say whose network it is), then the folder itself.
-        Shape(#"(?:(?<![\w.~])~|/Users/(?!Shared/)[^/\s"'’”]+)(?:/[^/\s"'’”:,;)\]]+)+"#, "~/[path]"),
+        // Anything in a home folder or on another volume, to the end of the line or a closing quote: folder and file
+        // names hold spaces, and can say whose network a capture is. Then a home folder alone.
+        Shape(#"(?:(?<![\w.~])~|/Users/(?!Shared/)[^/\s"'’”]+)/[^\n"'’”]+"#, "~/[path]"),
         Shape(#"/Users/(?!Shared/)[^/\s"'’”]+"#, "~"),
-        Shape(#"/Volumes/[^/\s"'’”:,;)\]]+"#, "/Volumes/[volume]"),
-        // Not a version ("libwireshark 4.6.9.1", "v1.2.3.4").
+        Shape(#"/Volumes/[^\n"'’”]+"#, "/Volumes/[path]"),
+        // Not a version written as such ("version 4.6.9.1", "v1.2.3.4"); a bare four-part version reads as an address.
         Shape(#"(?<![\d.])(?<!version )(?<!v)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d]|\.\d)"#, ipv4),
         // Colon-separated hex groups: IPv6 addresses (checked in `ipv6`, so times like 14:03:22 stay) and MAC addresses.
         Shape(#"(?<![\w:.%])(?:[0-9A-F]{0,4}:){2,7}[0-9A-F]{0,4}(?:%[\w]+)?(?![\w:])"#, ipv6),
+        Shape(#"\b(?:[0-9A-F]{2}-){5}[0-9A-F]{2}\b"#, "[MAC]"),
         // Bonjour names ("Noahs-MacBook-Pro.local") come from a computer's or device's name.
         Shape(#"\b[A-Z0-9][A-Z0-9-]*\.local\b\.?"#, "[host].local"),
         // Host names under common top-level domains: the sites a capture saw. Not a bundle ID ("com.proxyman.tcpviewer"),
@@ -124,11 +128,12 @@ struct TCPViewerRedactor {
         }
     }
 
-    /// An IPv6 address has eight groups or "::"; a MAC address six two-digit groups; "::1" stays.
+    /// An IPv6 address has eight groups or "::"; a MAC address six groups of one or two digits (arp leaves out
+    /// leading zeros: "0:1a:2b:3:4d:5e"); "::1" stays.
     static func ipv6(_ candidate: String) -> String? {
         let address = candidate.split(separator: "%", maxSplits: 1).first.map(String.init) ?? candidate
         let groups = address.split(separator: ":", omittingEmptySubsequences: false)
-        if groups.count == 6, groups.allSatisfy({ $0.count == 2 }) { return "[MAC]" }
+        if groups.count == 6, groups.allSatisfy({ (1...2).contains($0.count) }) { return "[MAC]" }
         guard groups.count == 8 || address.contains("::"), groups.contains(where: { !$0.isEmpty }),
               !address.contains(":::") else { return nil }
         if address == "::1" { return nil }

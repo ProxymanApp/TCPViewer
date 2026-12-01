@@ -1908,7 +1908,7 @@ struct WindowControllerTests {
     @Test func captureStateChangesReachTheAppLogOncePerChange() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("AppLog-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let appLog = TCPViewerAppLog(logsDirectoryURL: folder, redactor: TCPViewerRedactor(knownValues: []))
+        let appLog = TCPViewerAppLog(logsDirectoryURL: folder, knownValues: [])
         let liveSession = FakeLiveSession()
         let fakeCore = FakeTCPViewerCore(
             interfaceInventories: [[makeInterface(id: "en0", displayName: "Wi-Fi")]],

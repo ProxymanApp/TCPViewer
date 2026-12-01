@@ -42,6 +42,7 @@ final class BugReportSendOperation {
 
     var isCancelled: Bool { lock.withLock { cancelled } }
 
+    // Stops the report: the proof of work at its next check, a transfer at once.
     func cancel() {
         let cancelTransfer = lock.withLock { () -> (() -> Void)? in
             cancelled = true
@@ -133,7 +134,7 @@ final class BugReportSender {
         completion: @escaping (Result<String, BugReportError>) -> Void
     ) -> BugReportSendOperation {
         let operation = BugReportSendOperation()
-        let body = fileManager.temporaryDirectory.appendingPathComponent("TCPViewer-BugReport-\(UUID().uuidString).multipart")
+        let body = fileManager.temporaryDirectory.appendingPathComponent(BugReportSubmission.temporaryPrefix + "upload-\(UUID().uuidString).multipart")
         let finish: (Result<String, BugReportError>) -> Void = { [fileManager] result in
             try? fileManager.removeItem(at: body)
             DispatchQueue.main.async { completion(operation.isCancelled ? .failure(.cancelled) : result) }
@@ -145,6 +146,7 @@ final class BugReportSender {
         return operation
     }
 
+    // One try: a challenge, its solution, the body, the signed upload; a second try on a stale challenge.
     private func attempt(
         _ attempt: Int,
         _ report: BugReportSubmission,
@@ -199,6 +201,7 @@ final class BugReportSender {
         let id: String
     }
 
+    // Asks the server for a fresh challenge and refuses one too hard to solve here.
     private func requestChallenge(operation: BugReportSendOperation, completion: @escaping (Result<Challenge, BugReportError>) -> Void) {
         let request = request("api/bug-reports/challenge", timeout: 30)
         perform(request, bodyFile: nil, operation: operation, progress: { _ in }) { (result: Result<Challenge, BugReportError>) in
@@ -210,6 +213,7 @@ final class BugReportSender {
         }
     }
 
+    // A POST to the server with the client header every bug-report request needs.
     private func request(_ path: String, timeout: TimeInterval) -> URLRequest {
         var request = URLRequest(url: baseURL.appendingPathComponent(path), cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: timeout)
@@ -245,6 +249,7 @@ final class BugReportSender {
         return lock.withLock { found }.map(String.init)
     }
 
+    // One worker's share of the numbers, until a hit or `stopped`.
     private static func search(_ challenge: String, difficulty: Int, start: UInt64, stride: UInt64, stopped: () -> Bool) -> UInt64? {
         let prefix = Array("\(challenge).".utf8)
         var input = prefix
@@ -259,6 +264,7 @@ final class BugReportSender {
         }
     }
 
+    // How many zero bits a digest starts with.
     static func leadingZeroBits<D: Sequence>(_ digest: D) -> Int where D.Element == UInt8 {
         var bits = 0
         for byte in digest {
@@ -330,6 +336,7 @@ final class BugReportSender {
 
     // MARK: Transport
 
+    // Sends a request and decodes its JSON answer, turning failures into what the sheet says.
     private func perform<Response: Decodable>(
         _ request: URLRequest,
         bodyFile: URL?,

@@ -56,12 +56,13 @@ enum BugReportDiagnostics {
         completion: @escaping ([String: String]) -> Void
     ) {
         let state = stateFiles(context)
-        // The app log's queue first, so lines logged just before are on disk.
-        appLog.read { _, _ in
+        // After the app log's pending writes, so lines logged just before are on disk.
+        appLog.afterPendingWrites { registeredValues in
             queue.async {
                 var files = state
                 for (name, text) in logFiles(in: logsDirectoryURL) { files[name] = text }
-                let redactor = TCPViewerRedactor(knownValues: TCPViewerRedactor.macValues() + context.knownValues)
+                // The devices seen earlier this launch too: a status line can still name one that was unplugged.
+                let redactor = TCPViewerRedactor(knownValues: TCPViewerRedactor.macValues() + context.knownValues + registeredValues)
                 let redacted = files.mapValues(redactor.redact).filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 DispatchQueue.main.async { completion(redacted) }
             }
@@ -77,6 +78,7 @@ enum BugReportDiagnostics {
         ]
     }
 
+    // app.txt: the environment, the Helper Tool, MCP, the TLS key log and the settings.
     static func app(_ context: BugReportDiagnosticsContext) -> String {
         var lines = context.environment
         lines.append("Bundle: \(context.about.bundleIdentifier)")
@@ -92,6 +94,7 @@ enum BugReportDiagnostics {
         return lines.joined(separator: "\n")
     }
 
+    // capture.txt: the tabs and the live capture's phase, interfaces, counts and last error.
     static func capture(_ context: BugReportDiagnosticsContext) -> String {
         var lines = ["Tabs: \(context.tabs.isEmpty ? "none" : context.tabs.joined(separator: ", "))"]
         guard let session = context.liveCapture else {
@@ -120,6 +123,7 @@ enum BugReportDiagnostics {
         return lines.joined(separator: "\n")
     }
 
+    // devices.txt: the device tools' state and each device's model and OS under its tag.
     static func devices(_ context: BugReportDiagnosticsContext) -> String {
         var lines: [String] = []
         if let inventory = context.iosInventory {
@@ -151,8 +155,10 @@ enum BugReportDiagnostics {
         return lines.joined(separator: "\n")
     }
 
+    // An iPhone's or iPad's tag: "iPhone#7f3a".
     static func tag(_ device: IOSDevice) -> String { TCPViewerRedactor.deviceTag(kind: device.kindName, id: device.udid) }
 
+    // An Android device's tag: "android#2b1c", "emulator#09ad".
     static func tag(_ device: AndroidDevice) -> String {
         TCPViewerRedactor.deviceTag(kind: device.isEmulator ? "emulator" : "android", id: device.serial)
     }

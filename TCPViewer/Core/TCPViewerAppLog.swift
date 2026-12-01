@@ -26,7 +26,12 @@ final class TCPViewerAppLog {
 
     private let logsDirectoryURL: URL
     private let fileManager: FileManager
-    private let redactor: TCPViewerRedactor
+    private let baseKnownValues: [(String, String)]
+    /// Names, UDIDs and serials of the devices seen this launch: they stay redacted after a device is unplugged.
+    private var registeredValues: [(String, String)] = []
+    private var redactor: TCPViewerRedactor
+    /// Off while Factory Reset deletes the app's data, so a write can't bring the Logs folder back.
+    private var writesEnabled = true
     private let maxFileBytes: Int
     private let now: () -> Date
     private let queue = DispatchQueue(label: "com.proxyman.tcpviewer.AppLog", qos: .utility)
@@ -38,16 +43,18 @@ final class TCPViewerAppLog {
     /// The current file's size, so a write doesn't stat it; nil until the first write reads it.
     private var currentBytes: Int?
 
+    /// `knownValues`: personal values redacted from every line (this Mac's user and computer names, home folder).
     init(
         logsDirectoryURL: URL,
         fileManager: FileManager = .default,
-        redactor: TCPViewerRedactor = TCPViewerRedactor(),
+        knownValues: [(String, String)] = TCPViewerRedactor.macValues(),
         maxFileBytes: Int = TCPViewerAppLog.maxFileBytes,
         now: @escaping () -> Date = Date.init
     ) {
         self.logsDirectoryURL = logsDirectoryURL
         self.fileManager = fileManager
-        self.redactor = redactor
+        baseKnownValues = knownValues
+        redactor = TCPViewerRedactor(knownValues: knownValues)
         self.maxFileBytes = maxFileBytes
         self.now = now
     }
@@ -63,22 +70,36 @@ final class TCPViewerAppLog {
         }
     }
 
+    /// Writes an event line.
     func info(_ category: String, _ message: String) {
         queue.async { self.write(.info, category, message) }
     }
 
+    /// Writes a failure line.
     func error(_ category: String, _ message: String) {
         queue.async { self.write(.error, category, message) }
     }
 
-    /// Both files' text, oldest first, for the diagnostics; `completion` runs on the log's queue once earlier writes
-    /// are on disk.
-    func read(completion: @escaping (_ current: String, _ previous: String?) -> Void) {
+    /// Adds personal values (a device's name, UDID or serial, and the tag that replaces them) to redact from now on,
+    /// for the rest of the launch.
+    func register(_ values: [(String, String)]) {
         queue.async {
-            let current = (try? String(contentsOf: self.fileURL, encoding: .utf8)) ?? ""
-            let previous = try? String(contentsOf: self.previousFileURL, encoding: .utf8)
-            completion(current, previous)
+            let new = values.filter { value in !self.registeredValues.contains { $0.0 == value.0 } }
+            guard !new.isEmpty else { return }
+            self.registeredValues += new
+            self.redactor = TCPViewerRedactor(knownValues: self.baseKnownValues + self.registeredValues)
         }
+    }
+
+    /// Runs `completion` on the log's queue once earlier writes are on disk, with the values registered so far
+    /// (the diagnostics redact them too).
+    func afterPendingWrites(_ completion: @escaping (_ registeredValues: [(String, String)]) -> Void) {
+        queue.async { completion(self.registeredValues) }
+    }
+
+    /// Stops or resumes writing (Factory Reset).
+    func setWritesEnabled(_ enabled: Bool) {
+        queue.async { self.writesEnabled = enabled }
     }
 
     /// Waits for earlier writes (tests).
@@ -88,7 +109,9 @@ final class TCPViewerAppLog {
 
     // MARK: Writing (on `queue`)
 
+    // One redacted line, appended; rotates first when the file would pass its limit.
     private func write(_ level: Level, _ category: String, _ message: String) {
+        guard writesEnabled else { return }
         let oneLine = message.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
         let line = "\(formatter.string(from: now())) \(level.rawValue) \(category): \(redactor.redact(oneLine))\n"
         let data = Data(line.utf8)
@@ -112,6 +135,7 @@ final class TCPViewerAppLog {
         }
     }
 
+    // The current file becomes the previous one, replacing it.
     private func rotate() {
         try? fileManager.removeItem(at: previousFileURL)
         if fileManager.fileExists(atPath: fileURL.path) {

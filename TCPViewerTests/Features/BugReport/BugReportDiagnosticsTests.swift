@@ -60,13 +60,17 @@ struct BugReportDiagnosticsTests {
             .write(to: folder.appendingPathComponent("network-helper.log"), atomically: true, encoding: .utf8)
         try "".write(to: folder.appendingPathComponent("empty.log"), atomically: true, encoding: .utf8)
         try "not a log".write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try "Selected Old Phone.\n".write(to: folder.appendingPathComponent("status.log"), atomically: true, encoding: .utf8)
         let appLog = TCPViewerAppLog(logsDirectoryURL: folder.appendingPathComponent("app-logs"))
+        // Plugged in earlier this launch, gone now: still redacted.
+        appLog.register([("Old Phone", "iPhone#dead")])
 
         let files = await withCheckedContinuation { continuation in
             BugReportDiagnostics.collect(Self.context(), logsDirectoryURL: folder, appLog: appLog) { continuation.resume(returning: $0) }
         }
 
-        #expect(Set(files.keys) == ["app.txt", "capture.txt", "devices.txt", "network-helper.log"])
+        #expect(Set(files.keys) == ["app.txt", "capture.txt", "devices.txt", "network-helper.log", "status.log"])
+        #expect(files["status.log"] == "Selected iPhone#dead.\n")
         let helper = try #require(files["network-helper.log"])
         #expect(helper == "helper ok for [email] via [IPv4 private]\nopened \(BugReportDiagnostics.tag(Self.iPhone)) \(BugReportDiagnostics.tag(Self.iPhone))\n")
         #expect(try #require(files["capture.txt"]).contains("Live capture: no window open"))
@@ -113,7 +117,7 @@ struct TCPViewerAppLogTests {
     @Test func eachLaunchKeepsTheLastOnesLogAndLinesAreRedactedOneLineEach() throws {
         let folder = try BugReportSubmissionTests.makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let log = TCPViewerAppLog(logsDirectoryURL: folder, redactor: TCPViewerRedactor(knownValues: [("Jane Doe", "[user]")]))
+        let log = TCPViewerAppLog(logsDirectoryURL: folder, knownValues: [("Jane Doe", "[user]")])
 
         log.startLaunch(header: ["TCP Viewer 1.0 (1)"])
         log.error("capture", "failed for Jane Doe on 8.8.8.8\nsecond line")
@@ -128,10 +132,28 @@ struct TCPViewerAppLogTests {
         #expect(previous.components(separatedBy: "\n").count == 3)
     }
 
+    @Test func registeredDevicesStayRedactedAndWritesCanBeStopped() throws {
+        let folder = try BugReportSubmissionTests.makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let logs = folder.appendingPathComponent("Logs")
+        let log = TCPViewerAppLog(logsDirectoryURL: logs, knownValues: [])
+        log.register([("Jane's iPhone", "iPhone#1a2b")])
+        log.error("capture", "Selected Jane's iPhone.")
+        log.flush()
+        #expect(try String(contentsOf: log.fileURL, encoding: .utf8).hasSuffix(" ERROR capture: Selected iPhone#1a2b.\n"))
+
+        // Factory Reset deletes the folder: nothing may bring it back.
+        log.setWritesEnabled(false)
+        try FileManager.default.removeItem(at: logs)
+        log.info("app", "quit")
+        log.flush()
+        #expect(!FileManager.default.fileExists(atPath: logs.path))
+    }
+
     @Test func aBusyLaunchRotatesInsteadOfGrowingForever() throws {
         let folder = try BugReportSubmissionTests.makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let log = TCPViewerAppLog(logsDirectoryURL: folder, redactor: TCPViewerRedactor(knownValues: []), maxFileBytes: 400)
+        let log = TCPViewerAppLog(logsDirectoryURL: folder, knownValues: [], maxFileBytes: 400)
         for index in 0..<50 { log.info("test", "event number \(index) with some padding text") }
         log.flush()
 

@@ -24,7 +24,7 @@ final class BugReportViewModel {
 
     static let emailDefaultsKey = "TCPViewerBugReportEmail"
     /// Each sheet's temporary folder: "TCPViewer-Bug-Report-<id>".
-    static let folderPrefix = "TCPViewer-Bug-Report-"
+    static let folderPrefix = BugReportSubmission.temporaryPrefix
     static let screenshotName = "TCP Viewer Window.png"
 
     weak var delegate: BugReportViewModelDelegate?
@@ -158,6 +158,7 @@ final class BugReportViewModel {
         notify()
     }
 
+    // Removes an attachment (its tile's remove button).
     func remove(id: BugReportSubmission.Attachment.ID) {
         attachments.removeAll { $0.id == id }
         error = nil
@@ -166,6 +167,7 @@ final class BugReportViewModel {
 
     // MARK: Sending
 
+    // Sends the report, with the diagnostics when allowed (the ones Show Files showed, if it did).
     func send() {
         guard sendProblem == nil, !isSending, let sender else { return }
         defaults.set(submission.trimmedEmail, forKey: Self.emailDefaultsKey)
@@ -180,6 +182,7 @@ final class BugReportViewModel {
         }
     }
 
+    // Hands the report to the sender and follows its progress to Report Sent or an error.
     private func start(_ report: BugReportSubmission, diagnostics: [String: String]? = nil, with sender: BugReportSender) {
         guard !closed, isSending else { return }
         var report = report
@@ -229,6 +232,7 @@ final class BugReportViewModel {
         }
     }
 
+    // Writes the diagnostics as text files into `directory` (emptied first) and returns them.
     static func write(_ files: [String: String], to directory: URL, fileManager: FileManager) throws -> [URL] {
         try? fileManager.removeItem(at: directory)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -265,7 +269,8 @@ final class BugReportViewModel {
         fileQueue.asyncAfter(deadline: .now() + 600) { try? fileManager.removeItem(at: folder) }
     }
 
-    /// Folders earlier sheets left behind over an hour ago (a GitHub issue's files when the app quit meanwhile).
+    /// Folders and upload bodies earlier sheets left behind over an hour ago (a GitHub issue's files, a report on its
+    /// way when the app quit).
     static func removeLeftovers(fileManager: FileManager, now: Date = Date()) {
         let temporary = fileManager.temporaryDirectory
         let hourAgo = now.addingTimeInterval(-3600)
@@ -276,6 +281,7 @@ final class BugReportViewModel {
         }
     }
 
+    // Tells the sheet to render again.
     private func notify() {
         delegate?.bugReportViewModelDidChange(self)
     }

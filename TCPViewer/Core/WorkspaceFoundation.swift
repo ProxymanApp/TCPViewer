@@ -1283,8 +1283,9 @@ final class TCPViewerWorkspaceController {
         if state.documentPhase != logged.documentPhase {
             log.info("file", "\(state.documentPhase.rawValue)\(document.format.map { " \($0.rawValue)" } ?? ""), \(document.packetCount) packets")
         }
-        if let error = state.documentError, error != logged.documentError { log.error("file", error.description) }
-        if let error = state.importError, error != logged.importError { log.error("session-import", error.description) }
+        // Codes only: file errors quote the file's name, which can say whose network it is.
+        if let error = state.documentError, error != logged.documentError { log.error("file", error.code.rawValue) }
+        if let error = state.importError, error != logged.importError { log.error("session-import", error.code.rawValue) }
     }
 
     static func prepareAllForApplicationTermination(completion: @escaping (Bool) -> Void) {
