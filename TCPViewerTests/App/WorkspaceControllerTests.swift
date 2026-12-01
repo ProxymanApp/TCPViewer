@@ -1539,7 +1539,7 @@ struct WindowControllerTests {
         #expect(otherMenu.items.first { $0.representedObject as? String == "awdl0" }?.isEnabled == false)
     }
 
-    // Plugged-in devices get their own group, after a divider and before Other; picking one only selects it.
+    // Plugged-in devices get their own group right below Last used; picking one only selects it.
     @Test func interfacePopupListsConnectedDevicesAsAGroup() throws {
         let pixel = PacketSourceDevice(id: "emulator-5554", name: "Pixel 10 Pro 2", kind: .android)
         let phone = PacketSourceDevice(id: "UDID-PHONE", name: "Test iPhone", kind: .iPhone)
@@ -1552,10 +1552,11 @@ struct WindowControllerTests {
             state: TCPViewerInterfacePopupState(
                 interfaces: [
                     makeInterface(id: "en0", displayName: "Wi-Fi"),
+                    makeInterface(id: "pktap0", displayName: "All Interfaces"),
                     makeInterface(id: "lo0", displayName: "Loopback", isLoopback: true),
                 ],
                 selectedInterfaceID: "en0",
-                lastUsedInterfaceIDs: [],
+                lastUsedInterfaceIDs: ["en0"],
                 activeInterfaceID: nil,
                 isCaptureLocked: false,
                 devices: [pixel, phone]
@@ -1564,7 +1565,12 @@ struct WindowControllerTests {
         )
 
         let menu = try #require(popup.menu)
-        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Wi-Fi", "-", "Devices", "Pixel 10 Pro 2", "Test iPhone", "-", "Other"])
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == [
+            "Last used", "Wi-Fi", "-",
+            "Devices", "Pixel 10 Pro 2", "Test iPhone", "-",
+            "All Interfaces", "-",
+            "Other",
+        ])
         #expect(menu.items.first { $0.title == "Devices" }?.isEnabled == false)
         #expect(popup.selectedItem?.representedObject as? String == "en0")
         let interfaceWidth = width.constant

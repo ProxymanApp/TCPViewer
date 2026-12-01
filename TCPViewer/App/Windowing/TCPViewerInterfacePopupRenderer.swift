@@ -169,18 +169,18 @@ enum TCPViewerInterfacePopupRenderer {
             return
         }
 
-        // Groups in order, each after a divider: Last used, common interfaces, Devices, then the Other submenu.
+        // Groups in order, each after a divider: Last used, Devices, common interfaces, then the Other submenu.
         if !recentInterfaces.isEmpty {
             addInterfaceGroupHeader("Last used", to: menu)
             recentInterfaces.forEach { addInterfaceItem($0, state: state, to: menu) }
         }
-        if !preferredInterfaces.isEmpty {
-            addSeparatorIfNeeded(to: menu)
-            preferredInterfaces.forEach { addInterfaceItem($0, state: state, to: menu) }
-        }
         if !state.devices.isEmpty {
             addSeparatorIfNeeded(to: menu)
             addDeviceItems(state: state, to: menu)
+        }
+        if !preferredInterfaces.isEmpty {
+            addSeparatorIfNeeded(to: menu)
+            preferredInterfaces.forEach { addInterfaceItem($0, state: state, to: menu) }
         }
         if !otherInterfaces.isEmpty {
             addSeparatorIfNeeded(to: menu)
