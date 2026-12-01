@@ -536,19 +536,30 @@ test("parses Sparkle signing output", () => {
   );
 });
 
-test("renders all release-note sections", () => {
-  const html = releaseNotesToHTML({
-    version: "1.2.0",
-    title: "TCP Viewer 1.2 Launch",
-    features: [],
-    improvements: ["Better release checks"],
-    bugs: []
-  });
+test("renders only the release-note sections that have entries", () => {
+  assert.equal(
+    releaseNotesToHTML({
+      version: "1.2.0",
+      title: "TCP Viewer 1.2 Launch",
+      features: [],
+      improvements: ["Better release checks"],
+      bugs: []
+    }),
+    "<h1>TCP Viewer 1.2 Launch</h1><h2>Improvements</h2><ul><li>Better release checks</li></ul>"
+  );
 
-  assert.match(html, /TCP Viewer 1.2 Launch/);
-  assert.match(html, /Features/);
-  assert.match(html, /Better release checks/);
-  assert.match(html, /Bug Fixes/);
+  assert.equal(
+    releaseNotesToHTML({
+      version: "1.2.0",
+      title: "TCP Viewer 1.2 Launch",
+      features: ["New <capture> mode"],
+      improvements: [],
+      bugs: ["Fixed: Crash on launch"]
+    }),
+    "<h1>TCP Viewer 1.2 Launch</h1>"
+      + "<h2>Features</h2><ul><li>New &lt;capture&gt; mode</li></ul>"
+      + "<h2>Bug Fixes</h2><ul><li>Fixed: Crash on launch</li></ul>"
+  );
 });
 
 test("formats GitHub release metadata from release notes", () => {
@@ -570,9 +581,6 @@ test("formats GitHub release metadata from release notes", () => {
       "",
       "## Improvements",
       "- Better release checks",
-      "",
-      "## Bug Fixes",
-      "- None",
       ""
     ].join("\n")
   );
