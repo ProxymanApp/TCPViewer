@@ -191,6 +191,11 @@ struct PacketSourceListSnapshot: Equatable, Sendable {
         return names
     }
 
+    /// Plugged-in devices in sidebar order, for the interface menu's Devices submenu; looks only at the Devices group.
+    var pluggedDevices: [PacketSourceDevice] {
+        roots.first { $0.id == PacketSourceListTreeBuilder.devicesGroupID }?.children.compactMap(\.device) ?? []
+    }
+
     func contains(selection: PacketSourceListSelection) -> Bool {
         if selection == .allPackets {
             return true

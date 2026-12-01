@@ -43,6 +43,8 @@ private enum TCPViewerShareMenuItemIndex {
 
 protocol TCPViewerToolbarDataSourceDelegate: AnyObject {
     func tcpviewerToolbarDataSource(_ dataSource: TCPViewerToolbarDataSource, didSelectInterface identifier: String)
+    /// A row of the interface menu's Devices submenu was picked.
+    func tcpviewerToolbarDataSource(_ dataSource: TCPViewerToolbarDataSource, didSelectDeviceAction action: TCPViewerInterfaceMenuDeviceAction)
     func tcpviewerToolbarDataSourceDidToggleCapture(_ dataSource: TCPViewerToolbarDataSource)
     func tcpviewerToolbarDataSourceDidRequestClearAllPackets(_ dataSource: TCPViewerToolbarDataSource)
     func tcpviewerToolbarDataSourceDidRequestExportSession(_ dataSource: TCPViewerToolbarDataSource)
@@ -320,7 +322,8 @@ final class TCPViewerToolbarDataSource: NSObject {
                 selectedInterfaceID: viewModel.selectedInterfaceID,
                 lastUsedInterfaceIDs: viewModel.lastUsedInterfaceIDs,
                 activeInterfaceID: viewModel.activeInterfaceID,
-                isCaptureLocked: viewModel.isCaptureLocked
+                isCaptureLocked: viewModel.isCaptureLocked,
+                devices: viewModel.devices
             ),
             widthConstraint: interfacePopupWidthConstraint
         )
@@ -389,6 +392,10 @@ final class TCPViewerToolbarDataSource: NSObject {
     }
 
     @objc private func interfaceChanged(_ sender: Any) {
+        // A Devices row isn't an interface: hand it on, then fall through to keep the interface selected.
+        if let deviceAction = TCPViewerInterfacePopupRenderer.deviceAction(from: sender) {
+            delegate?.tcpviewerToolbarDataSource(self, didSelectDeviceAction: deviceAction)
+        }
         guard let identifier = TCPViewerInterfacePopupRenderer.selectedInterfaceIdentifier(from: sender) else {
             if !TCPViewerInterfacePopupRenderer.selectInterfaceItem(
                 with: viewModel.selectedInterfaceID,
@@ -540,6 +547,7 @@ private final class TCPViewerToolbarViewModel {
     private(set) var lastUsedInterfaceIDs: [String] = []
     private(set) var activeInterfaceID: String?
     private(set) var isCaptureLocked = false
+    private(set) var devices: [PacketSourceDevice] = []
     private(set) var captureButtonTitle = "Start"
     private(set) var captureButtonImageName = "play.fill"
     private(set) var captureButtonTint = NSColor.systemGreen
@@ -568,6 +576,7 @@ private final class TCPViewerToolbarViewModel {
         activeInterfaceID = snapshot.base.sessionState.activeInterfaceID
         selectedInterfaceTitle = viewModel.selectedInterfaceTitle()
         isCaptureLocked = viewModel.isOffline || snapshot.isCaptureLocked
+        devices = snapshot.sourceListSnapshot.pluggedDevices
         captureButtonTitle = viewModel.captureButtonTitle()
         captureButtonImageName = viewModel.captureButtonSystemImage()
         captureButtonTint = snapshot.base.sessionState.canStop ? .systemRed : .systemGreen

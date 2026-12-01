@@ -106,12 +106,20 @@ private enum TCPViewerInterfaceMenuGroup: Hashable {
     }
 }
 
+/// A row of the interface menu's Devices submenu: capture a plugged-in device, or open the Device page's guide.
+enum TCPViewerInterfaceMenuDeviceAction: Equatable {
+    case capture(PacketSourceDevice)
+    case addDevice
+}
+
 struct TCPViewerInterfacePopupState {
     let interfaces: [CaptureInterfaceSummary]
     let selectedInterfaceID: String?
     let lastUsedInterfaceIDs: [String]
     let activeInterfaceID: String?
     let isCaptureLocked: Bool
+    /// Plugged-in iPhones, iPads and Android devices, listed under Devices.
+    var devices: [PacketSourceDevice] = []
 
     func isActiveInterface(_ interface: CaptureInterfaceSummary) -> Bool {
         // Match either the stable interface id or BSD name reported by the active-route resolver.
@@ -164,15 +172,15 @@ enum TCPViewerInterfacePopupRenderer {
         if !recentInterfaces.isEmpty {
             addInterfaceGroupHeader("Last used", to: popup)
             recentInterfaces.forEach { addInterfaceItem($0, state: state, to: popup) }
-            if !preferredInterfaces.isEmpty || !otherInterfaces.isEmpty {
-                popup.menu?.addItem(.separator())
-            }
+            popup.menu?.addItem(.separator())
         }
 
         preferredInterfaces.forEach { addInterfaceItem($0, state: state, to: popup) }
-        if !preferredInterfaces.isEmpty && !otherInterfaces.isEmpty {
+        if !preferredInterfaces.isEmpty {
             popup.menu?.addItem(.separator())
         }
+        // The submenus close the menu: Devices, then Other.
+        addDevices(state: state, to: popup)
         addOtherInterfaces(otherInterfaces, state: state, to: popup)
         if !selectInterfaceItem(
             with: state.selectedInterfaceID,
@@ -235,6 +243,12 @@ enum TCPViewerInterfacePopupRenderer {
         }
 
         return nil
+    }
+
+    /// What a Devices submenu row asks for; nil for interface rows. Those rows aren't interfaces, so
+    /// `selectedInterfaceIdentifier(from:)` is nil for them and the popup keeps its interface selected.
+    static func deviceAction(from sender: Any) -> TCPViewerInterfaceMenuDeviceAction? {
+        (sender as? NSMenuItem)?.representedObject as? TCPViewerInterfaceMenuDeviceAction
     }
 
     static func updateWidth(
@@ -328,6 +342,43 @@ enum TCPViewerInterfacePopupRenderer {
         )
         otherItem.submenu = submenu
         popup.menu?.addItem(otherItem)
+    }
+
+    // Each plugged-in device starts its capture when picked; Add Device… opens the connection guide.
+    private static func addDevices(state: TCPViewerInterfacePopupState, to popup: NSPopUpButton) {
+        let submenu = NSMenu(title: "Devices")
+        submenu.autoenablesItems = false
+        if state.devices.isEmpty {
+            let emptyItem = NSMenuItem(title: "No Devices Connected", action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            submenu.addItem(emptyItem)
+        }
+        for device in state.devices {
+            submenu.addItem(deviceMenuItem(device.name, systemImageName: device.kind.systemImageName, action: .capture(device), state: state, popup: popup))
+        }
+        submenu.addItem(.separator())
+        submenu.addItem(deviceMenuItem("Add Device…", systemImageName: "plus.circle", action: .addDevice, state: state, popup: popup))
+
+        let devicesItem = NSMenuItem(title: "Devices", action: nil, keyEquivalent: "")
+        devicesItem.submenu = submenu
+        popup.menu?.addItem(devicesItem)
+    }
+
+    private static func deviceMenuItem(
+        _ title: String,
+        systemImageName: String,
+        action: TCPViewerInterfaceMenuDeviceAction,
+        state: TCPViewerInterfacePopupState,
+        popup: NSPopUpButton
+    ) -> NSMenuItem {
+        // Submenu rows send themselves to the popup's action, like Other's rows.
+        let item = NSMenuItem(title: title, action: popup.action, keyEquivalent: "")
+        item.target = popup.target
+        item.representedObject = action
+        item.isEnabled = !state.isCaptureLocked
+        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        item.image = TCPViewerUI.image(systemImageName)?.withSymbolConfiguration(configuration)
+        return item
     }
 
     private static func addInterfaceSections(

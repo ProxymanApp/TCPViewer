@@ -1539,6 +1539,73 @@ struct WindowControllerTests {
         #expect(otherMenu.items.first { $0.representedObject as? String == "awdl0" }?.isEnabled == false)
     }
 
+    // Devices sits above Other: each plugged-in device starts its capture, and Add Device… opens the guide.
+    @Test func interfacePopupListsConnectedDevicesInDevicesSubmenu() throws {
+        let pixel = PacketSourceDevice(id: "emulator-5554", name: "Pixel 10 Pro 2", kind: .android)
+        let phone = PacketSourceDevice(id: "UDID-PHONE", name: "Test iPhone", kind: .iPhone)
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let actionTarget = InterfacePopupActionTarget()
+        popup.target = actionTarget
+        popup.action = #selector(InterfacePopupActionTarget.interfaceChanged(_:))
+
+        TCPViewerInterfacePopupRenderer.configure(popup)
+        TCPViewerInterfacePopupRenderer.render(
+            popup,
+            state: TCPViewerInterfacePopupState(
+                interfaces: [
+                    makeInterface(id: "en0", displayName: "Wi-Fi"),
+                    makeInterface(id: "lo0", displayName: "Loopback", isLoopback: true),
+                ],
+                selectedInterfaceID: "en0",
+                lastUsedInterfaceIDs: [],
+                activeInterfaceID: "en0",
+                isCaptureLocked: false,
+                devices: [pixel, phone]
+            ),
+            widthConstraint: nil
+        )
+
+        let menu = try #require(popup.menu)
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Wi-Fi", "-", "Devices", "Other"])
+        #expect(popup.selectedItem?.representedObject as? String == "en0")
+
+        let devicesMenu = try #require(menu.items.first { $0.title == "Devices" }?.submenu)
+        #expect(devicesMenu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Pixel 10 Pro 2", "Test iPhone", "-", "Add Device…"])
+        let pixelItem = devicesMenu.items[0]
+        #expect(TCPViewerInterfacePopupRenderer.deviceAction(from: pixelItem) == .capture(pixel))
+        #expect(TCPViewerInterfacePopupRenderer.deviceAction(from: devicesMenu.items[3]) == .addDevice)
+        // Device rows reach the popup's own action, but never count as an interface choice.
+        #expect((pixelItem.target as AnyObject?) === actionTarget)
+        #expect(pixelItem.action == #selector(InterfacePopupActionTarget.interfaceChanged(_:)))
+        #expect(pixelItem.isEnabled)
+        #expect(pixelItem.image != nil)
+        #expect(TCPViewerInterfacePopupRenderer.selectedInterfaceIdentifier(from: pixelItem) == nil)
+        #expect(TCPViewerInterfacePopupRenderer.deviceAction(from: popup) == nil)
+    }
+
+    @Test func interfacePopupDevicesSubmenuSaysWhenNoneIsConnected() throws {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        TCPViewerInterfacePopupRenderer.configure(popup)
+        TCPViewerInterfacePopupRenderer.render(
+            popup,
+            state: TCPViewerInterfacePopupState(
+                interfaces: [makeInterface(id: "en0", displayName: "Wi-Fi")],
+                selectedInterfaceID: "en0",
+                lastUsedInterfaceIDs: ["en0"],
+                activeInterfaceID: nil,
+                isCaptureLocked: false
+            ),
+            widthConstraint: nil
+        )
+
+        let menu = try #require(popup.menu)
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Last used", "Wi-Fi", "-", "Devices"])
+        let devicesMenu = try #require(menu.items.last?.submenu)
+        #expect(devicesMenu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["No Devices Connected", "-", "Add Device…"])
+        #expect(devicesMenu.items[0].isEnabled == false)
+        #expect(TCPViewerInterfacePopupRenderer.deviceAction(from: devicesMenu.items[2]) == .addDevice)
+    }
+
     @Test func clearAllToolbarButtonTooltipShowsShortcut() throws {
         let dataSource = TCPViewerToolbarDataSource()
 

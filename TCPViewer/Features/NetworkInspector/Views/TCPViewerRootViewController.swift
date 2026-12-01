@@ -486,6 +486,23 @@ final class TCPViewerRootViewController: NSViewController {
         viewModel.selectInterface(identifier)
     }
 
+    /// The interface menu's Devices submenu: capture a device as its sidebar row's Start Capture does, or open the guide.
+    func performDeviceAction(_ action: TCPViewerInterfaceMenuDeviceAction) {
+        switch action {
+        case .capture(let device):
+            startCapture(of: device)
+        case .addDevice:
+            viewModel.selectWorkspaceMode(.device)
+        }
+    }
+
+    // Starting shows the device's page: its progress, or the step in the way; success then shows its packets.
+    // The page opens first, so a start that finishes at once still ends on the device's packets.
+    private func startCapture(of device: PacketSourceDevice) {
+        viewModel.selectWorkspaceMode(.device)
+        deviceCaptureViewController.startCapture(deviceID: device.id)
+    }
+
     func toggleInspector() {
         guard !viewModel.snapshot.workspaceMode.replacesPacketWorkspace else {
             return
@@ -1572,6 +1589,13 @@ extension TCPViewerRootViewController: TCPViewerMainEmptyStateViewControllerDele
         viewModel.selectInterface(identifier)
     }
 
+    func tcpViewerMainEmptyStateViewController(
+        _ controller: TCPViewerMainEmptyStateViewController,
+        didSelectDeviceAction action: TCPViewerInterfaceMenuDeviceAction
+    ) {
+        performDeviceAction(action)
+    }
+
     func tcpViewerMainEmptyStateViewControllerDidRequestStartCapture(_ controller: TCPViewerMainEmptyStateViewController) {
         viewModel.toggleLiveCapture()
     }
@@ -1601,11 +1625,8 @@ extension TCPViewerRootViewController: SidebarViewControllerDelegate {
         loadedDeviceCaptureViewController?.isCapturing(deviceID: device.id) ?? false
     }
 
-    // Starting shows the device's page: its progress, or the step in the way; success then shows its packets.
-    // The page opens first, so a start that finishes at once still ends on the device's packets.
     func sidebarViewController(_ controller: SidebarViewController, didRequestStartCaptureOf device: PacketSourceDevice) {
-        viewModel.selectWorkspaceMode(.device)
-        deviceCaptureViewController.startCapture(deviceID: device.id)
+        startCapture(of: device)
     }
 
     func sidebarViewController(_ controller: SidebarViewController, didRequestStopCaptureOf device: PacketSourceDevice) {

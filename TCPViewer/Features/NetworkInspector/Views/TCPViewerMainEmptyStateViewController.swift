@@ -12,6 +12,11 @@ protocol TCPViewerMainEmptyStateViewControllerDelegate: AnyObject {
         _ controller: TCPViewerMainEmptyStateViewController,
         didSelectInterface identifier: String
     )
+    /// A row of the interface menu's Devices submenu was picked.
+    func tcpViewerMainEmptyStateViewController(
+        _ controller: TCPViewerMainEmptyStateViewController,
+        didSelectDeviceAction action: TCPViewerInterfaceMenuDeviceAction
+    )
     func tcpViewerMainEmptyStateViewControllerDidRequestStartCapture(_ controller: TCPViewerMainEmptyStateViewController)
 }
 
@@ -62,7 +67,8 @@ final class TCPViewerMainEmptyStateViewController: NSViewController {
                 selectedInterfaceID: sessionState.selectedInterfaceID,
                 lastUsedInterfaceIDs: sessionState.lastUsedInterfaceIDs,
                 activeInterfaceID: sessionState.activeInterfaceID,
-                isCaptureLocked: snapshot.isCaptureLocked
+                isCaptureLocked: snapshot.isCaptureLocked,
+                devices: snapshot.sourceListSnapshot.pluggedDevices
             ),
             widthConstraint: interfacePopupWidthConstraint,
             maximumWidth: nil
@@ -143,6 +149,10 @@ final class TCPViewerMainEmptyStateViewController: NSViewController {
     }
 
     @objc private func interfaceChanged(_ sender: Any) {
+        // A Devices row isn't an interface: hand it on, then fall through to keep the interface selected.
+        if let deviceAction = TCPViewerInterfacePopupRenderer.deviceAction(from: sender) {
+            delegate?.tcpViewerMainEmptyStateViewController(self, didSelectDeviceAction: deviceAction)
+        }
         guard let identifier = TCPViewerInterfacePopupRenderer.selectedInterfaceIdentifier(from: sender) else {
             if !TCPViewerInterfacePopupRenderer.selectInterfaceItem(
                 with: selectedInterfaceID,
