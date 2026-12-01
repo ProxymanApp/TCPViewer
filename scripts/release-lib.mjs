@@ -366,20 +366,13 @@ export function makeGitHubReleaseTagName(version) {
   return `v${safeVersion}`;
 }
 
+// Render the Sparkle changelog HTML, leaving out sections without entries.
 export function releaseNotesToHTML(release) {
   validateReleaseNote(release);
 
-  const sections = [
-    ["Features", release.features],
-    ["Improvements", release.improvements],
-    ["Bug Fixes", release.bugs]
-  ];
-
-  const body = sections
+  const body = nonEmptyReleaseNoteSections(release)
     .map(([title, entries]) => {
-      const items = entries.length
-        ? entries.map((entry) => `<li>${escapeHTML(entry)}</li>`).join("")
-        : "<li>None</li>";
+      const items = entries.map((entry) => `<li>${escapeHTML(entry)}</li>`).join("");
       return `<h2>${title}</h2><ul>${items}</ul>`;
     })
     .join("");
@@ -387,14 +380,16 @@ export function releaseNotesToHTML(release) {
   return `<h1>${escapeHTML(release.title)}</h1>${body}`;
 }
 
+// Render the GitHub release body, leaving out sections without entries.
 export function releaseNotesToMarkdown(release) {
   validateReleaseNote(release);
 
-  return [
-    markdownReleaseNoteSection("Features", release.features),
-    markdownReleaseNoteSection("Improvements", release.improvements),
-    markdownReleaseNoteSection("Bug Fixes", release.bugs)
-  ].join("\n\n") + "\n";
+  return nonEmptyReleaseNoteSections(release)
+    .map(([title, entries]) => {
+      const items = entries.map((entry) => `- ${normalizeMarkdownListText(entry)}`).join("\n");
+      return `## ${title}\n${items}`;
+    })
+    .join("\n\n") + "\n";
 }
 
 export function parseSparkleSignatureOutput(output) {
@@ -893,11 +888,13 @@ function validateDMGFileName(fileName) {
   return value;
 }
 
-function markdownReleaseNoteSection(title, entries) {
-  const items = entries.length
-    ? entries.map((entry) => `- ${normalizeMarkdownListText(entry)}`).join("\n")
-    : "- None";
-  return `## ${title}\n${items}`;
+// The titled sections people read, in display order, without the empty ones.
+function nonEmptyReleaseNoteSections(release) {
+  return [
+    ["Features", release.features],
+    ["Improvements", release.improvements],
+    ["Bug Fixes", release.bugs]
+  ].filter(([, entries]) => entries.length > 0);
 }
 
 function normalizeMarkdownListText(value) {
