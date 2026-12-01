@@ -240,6 +240,8 @@ final class TCPViewerToolbarDataSource: NSObject {
         sharePopup.addItem(withTitle: "Export as pcap")
         sharePopup.addItem(withTitle: "Export as pcapng")
         sharePopup.imagePosition = .imageOnly
+        // The share icon alone says it opens a menu; the pull-down chevron beside it looked cluttered.
+        (sharePopup.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
         sharePopup.target = self
         sharePopup.action = #selector(shareActionSelected(_:))
         sharePopup.toolTip = "Share"
