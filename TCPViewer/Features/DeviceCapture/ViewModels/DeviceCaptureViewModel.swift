@@ -102,6 +102,13 @@ final class DeviceCaptureViewModel {
         recomputeStage()
     }
 
+    /// Whether this page started the device's interface and the live capture reads it, shown or not.
+    /// The capture reports the device by its capture identifier, not by the rviN it reads.
+    func isCapturing(udid: String) -> Bool {
+        interfaces[udid] != nil && liveCapture.isCapturing &&
+            liveCapture.interfaceIDs.contains(PacketSourceDevice.captureIdentifier(udid: udid))
+    }
+
     /// Shows this device's page, e.g. after its row in the sidebar was clicked.
     func selectDevice(udid: String) {
         guard udid != selectedUDID else { return }
@@ -109,8 +116,9 @@ final class DeviceCaptureViewModel {
         recomputeStage()
     }
 
+    // Starts the shown device; a device that isn't ready keeps its guide step (e.g. Trust or Developer Mode).
     func startCapture() {
-        guard let device = stage.device, startingUDID == nil else { return }
+        guard stage.canStartCapture, let device = stage.device, startingUDID == nil else { return }
         startingUDID = device.udid
         failure = nil
         recomputeStage()
@@ -196,9 +204,7 @@ final class DeviceCaptureViewModel {
             }
             return .waiting
         }
-        // The capture reports the device by its capture identifier, not by the rviN it reads.
-        if let interfaceName = interfaces[device.udid], liveCapture.isCapturing,
-           liveCapture.interfaceIDs.contains(PacketSourceDevice.captureIdentifier(udid: device.udid)) {
+        if let interfaceName = interfaces[device.udid], isCapturing(udid: device.udid) {
             return .capturing(device, interfaceName: interfaceName)
         }
         if startingUDID == device.udid { return .starting(device) }

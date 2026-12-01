@@ -25,6 +25,10 @@ protocol SidebarViewControllerDelegate: AnyObject {
     func sidebarViewController(_ controller: SidebarViewController, didRequestExport selection: PacketSourceListSelection, format: CaptureFileFormat)
     /// A USB device's row without captured traffic: show that device's Device page.
     func sidebarViewController(_ controller: SidebarViewController, didSelectDevice deviceID: String)
+    /// Whether this tab captures the plugged-in device, so its row's menu offers Stop instead of Start.
+    func sidebarViewController(_ controller: SidebarViewController, isCapturing device: PacketSourceDevice) -> Bool
+    func sidebarViewController(_ controller: SidebarViewController, didRequestStartCaptureOf device: PacketSourceDevice)
+    func sidebarViewController(_ controller: SidebarViewController, didRequestStopCaptureOf device: PacketSourceDevice)
 }
 
 extension SidebarViewControllerDelegate {
@@ -806,6 +810,16 @@ final class SidebarViewController: NSViewController {
         PacketSourceListPinPolicy.targets(for: selectedSourceItems())
     }
 
+    // Only a plugged-in device's own row gets device actions; its Apps and Domains rows don't.
+    private func selectedDeviceMenu() -> PacketSourceListDeviceMenu? {
+        guard let device = (contextSourceItem() ?? selectedSourceItem())?.device else {
+            return nil
+        }
+
+        let isCapturing = delegate?.sidebarViewController(self, isCapturing: device) ?? false
+        return PacketSourceListDeviceMenu(device: device, isCapturing: isCapturing)
+    }
+
     private func updateSelectionFromCurrentMenuEvent() {
         contextMenuItemID = nil
         guard let event = view.window?.currentEvent,
@@ -890,6 +904,22 @@ final class SidebarViewController: NSViewController {
         // Resolve at click time so right-click context rows copy the intended node.
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(copyAction.value, forType: .string)
+    }
+
+    @objc private func startCaptureOfMenuDevice(_ sender: NSMenuItem) {
+        guard let device = sender.representedObject as? PacketSourceDevice else { return }
+        delegate?.sidebarViewController(self, didRequestStartCaptureOf: device)
+    }
+
+    @objc private func stopCaptureOfMenuDevice(_ sender: NSMenuItem) {
+        guard let device = sender.representedObject as? PacketSourceDevice else { return }
+        delegate?.sidebarViewController(self, didRequestStopCaptureOf: device)
+    }
+
+    @objc private func copyMenuItemValue(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
     }
 
     @objc private func exportSelectedSourceListItemAsPcap(_ sender: Any?) {
@@ -1026,8 +1056,9 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
             return
         }
 
-        if let deviceID = item.sourceItem.deviceID {
-            delegate?.sidebarViewController(self, didSelectDevice: deviceID)
+        // A device row with traffic selects its packets; one without opens its Device page.
+        if item.sourceItem.selection == nil, let device = item.sourceItem.device {
+            delegate?.sidebarViewController(self, didSelectDevice: device.id)
         } else if let workspaceMode = item.sourceItem.workspaceMode {
             delegate?.sidebarViewController(self, didSelectWorkspaceMode: workspaceMode)
         } else {
@@ -1079,13 +1110,15 @@ extension SidebarViewController: NSMenuDelegate {
         let exportSelection = selectedExportSelection()
         let finderURL = selectedFinderURL()
 
+        let deviceMenu = selectedDeviceMenu()
+
         menu.removeAllItems()
-        guard copyAction != nil || openInNewTabSelection != nil || openInSplitViewSelection != nil ||
-                !pinTargets.isEmpty || action.isEnabled || exportSelection != nil || finderURL != nil else {
-            return
+        if let deviceMenu {
+            addDeviceItems(deviceMenu, to: menu)
         }
 
         if !pinTargets.isEmpty {
+            addSeparatorIfNeeded(to: menu)
             let pinItem = NSMenuItem(title: "Pin", action: #selector(pinSelectedSourceListItems(_:)), keyEquivalent: "")
             pinItem.target = self
             pinItem.isEnabled = true
@@ -1094,9 +1127,7 @@ extension SidebarViewController: NSMenuDelegate {
         }
 
         if openInNewTabSelection != nil || openInSplitViewSelection != nil {
-            if !pinTargets.isEmpty {
-                menu.addItem(.separator())
-            }
+            addSeparatorIfNeeded(to: menu)
 
             if openInNewTabSelection != nil {
                 let openItem = NSMenuItem(title: "Open in New Tab", action: #selector(openSelectedSourceListItemInNewTab(_:)), keyEquivalent: "")
@@ -1116,9 +1147,7 @@ extension SidebarViewController: NSMenuDelegate {
         }
 
         if let copyAction {
-            if !pinTargets.isEmpty || openInNewTabSelection != nil || openInSplitViewSelection != nil {
-                menu.addItem(.separator())
-            }
+            addSeparatorIfNeeded(to: menu)
 
             let copyItem = NSMenuItem(title: copyAction.menuTitle, action: #selector(copySelectedSourceListItemName(_:)), keyEquivalent: "")
             copyItem.target = self
@@ -1129,9 +1158,7 @@ extension SidebarViewController: NSMenuDelegate {
         }
 
         if exportSelection != nil {
-            if copyAction != nil || !pinTargets.isEmpty {
-                menu.addItem(.separator())
-            }
+            addSeparatorIfNeeded(to: menu)
 
             let exportItem = NSMenuItem(title: "Export", action: nil, keyEquivalent: "")
             let exportSubmenu = NSMenu(title: "Export")
@@ -1149,9 +1176,7 @@ extension SidebarViewController: NSMenuDelegate {
         }
 
         if finderURL != nil {
-            if copyAction != nil || !pinTargets.isEmpty || exportSelection != nil {
-                menu.addItem(.separator())
-            }
+            addSeparatorIfNeeded(to: menu)
 
             let finderItem = NSMenuItem(title: "Show in Finder…", action: #selector(showSelectedSourceListItemInFinder(_:)), keyEquivalent: "")
             finderItem.target = self
@@ -1162,9 +1187,7 @@ extension SidebarViewController: NSMenuDelegate {
         }
 
         if action.isEnabled {
-            if copyAction != nil || !pinTargets.isEmpty || exportSelection != nil || finderURL != nil {
-                menu.addItem(.separator())
-            }
+            addSeparatorIfNeeded(to: menu)
 
             let deleteItem = NSMenuItem(title: "Delete", action: #selector(deleteSelectedSourceListItem(_:)), keyEquivalent: "\u{8}")
             deleteItem.keyEquivalentModifierMask = [.command]
@@ -1172,6 +1195,36 @@ extension SidebarViewController: NSMenuDelegate {
             deleteItem.isEnabled = true
             deleteItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete")
             menu.addItem(deleteItem)
+        }
+    }
+
+    // Start or Stop Capture, then the device's name and UDID or serial; each item carries what it acts on,
+    // since the menu closes (and forgets its row) before the item's action runs.
+    private func addDeviceItems(_ deviceMenu: PacketSourceListDeviceMenu, to menu: NSMenu) {
+        let captureItem = NSMenuItem(
+            title: deviceMenu.captureTitle,
+            action: deviceMenu.isCapturing ? #selector(stopCaptureOfMenuDevice(_:)) : #selector(startCaptureOfMenuDevice(_:)),
+            keyEquivalent: ""
+        )
+        captureItem.target = self
+        captureItem.representedObject = deviceMenu.device
+        captureItem.image = NSImage(systemSymbolName: deviceMenu.captureSystemImageName, accessibilityDescription: deviceMenu.captureTitle)
+        menu.addItem(captureItem)
+
+        menu.addItem(.separator())
+        for copyAction in deviceMenu.copyActions {
+            let copyItem = NSMenuItem(title: copyAction.menuTitle, action: #selector(copyMenuItemValue(_:)), keyEquivalent: "")
+            copyItem.target = self
+            copyItem.representedObject = copyAction.value
+            copyItem.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: copyAction.menuTitle)
+            menu.addItem(copyItem)
+        }
+    }
+
+    // Separates a group of actions from the ones above it.
+    private func addSeparatorIfNeeded(to menu: NSMenu) {
+        if !menu.items.isEmpty {
+            menu.addItem(.separator())
         }
     }
 

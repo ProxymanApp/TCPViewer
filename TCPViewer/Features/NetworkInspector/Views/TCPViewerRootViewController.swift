@@ -1596,6 +1596,22 @@ extension TCPViewerRootViewController: SidebarViewControllerDelegate {
         viewModel.selectWorkspaceMode(.device)
     }
 
+    // Only a loaded Device page can have started a device's capture in this tab.
+    func sidebarViewController(_ controller: SidebarViewController, isCapturing device: PacketSourceDevice) -> Bool {
+        loadedDeviceCaptureViewController?.isCapturing(deviceID: device.id) ?? false
+    }
+
+    // Starting shows the device's page: its progress, or the step in the way; success then shows its packets.
+    // The page opens first, so a start that finishes at once still ends on the device's packets.
+    func sidebarViewController(_ controller: SidebarViewController, didRequestStartCaptureOf device: PacketSourceDevice) {
+        viewModel.selectWorkspaceMode(.device)
+        deviceCaptureViewController.startCapture(deviceID: device.id)
+    }
+
+    func sidebarViewController(_ controller: SidebarViewController, didRequestStopCaptureOf device: PacketSourceDevice) {
+        loadedDeviceCaptureViewController?.stopCapture(deviceID: device.id)
+    }
+
     func sidebarViewController(_ controller: SidebarViewController, didUpdateFilterText text: String) {
         viewModel.updateSourceListFilterText(text)
     }

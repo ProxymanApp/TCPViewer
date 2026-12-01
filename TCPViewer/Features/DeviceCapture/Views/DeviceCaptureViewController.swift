@@ -112,6 +112,30 @@ final class DeviceCaptureViewController: NSViewController {
         platformDidChange()
     }
 
+    /// Whether this tab captures the device now: an iPhone's UDID or an Android device's serial.
+    func isCapturing(deviceID: String) -> Bool {
+        viewModel.isCapturing(udid: deviceID) || androidViewModel.isCapturing(serial: deviceID)
+    }
+
+    /// Shows the device's guide and starts capturing it when the guide would offer Start; otherwise the
+    /// guide shows the step in the way (Trust, Developer Mode, USB debugging…).
+    func startCapture(deviceID: String) {
+        guard showDevice(id: deviceID) else { return }
+        platform == .android ? androidViewModel.startCapture() : viewModel.startCapture()
+    }
+
+    /// Stops capturing the device, the same as its guide's Stop Capture button.
+    func stopCapture(deviceID: String) {
+        guard showDevice(id: deviceID) else { return }
+        platform == .android ? androidViewModel.stopCapture() : viewModel.stopCapture()
+    }
+
+    // A device that left falls back to the first one plugged in: say so, so another device isn't started or stopped.
+    private func showDevice(id: String) -> Bool {
+        selectDevice(id: id)
+        return platform == .android ? androidViewModel.stage.device?.serial == id : viewModel.stage.device?.udid == id
+    }
+
     func captureDidFail(for device: PacketSourceDevice, message: String) {
         if device.kind == .android {
             androidViewModel.captureDidFail(serial: device.id, message: message)

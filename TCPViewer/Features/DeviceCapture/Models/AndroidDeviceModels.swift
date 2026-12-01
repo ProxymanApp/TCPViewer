@@ -108,4 +108,12 @@ enum AndroidCaptureStage: Equatable {
              .failed(let device, _): device
         }
     }
+
+    /// The guide offers Start Capturing (or Try Again) only here.
+    var canStartCapture: Bool {
+        switch self {
+        case .ready, .failed: true
+        default: false
+        }
+    }
 }

@@ -140,6 +140,53 @@ struct AndroidCaptureViewModelTests {
         #expect(process.stopCount == 1)
     }
 
+    // The sidebar's Start Capture can reach a device without root: the guide keeps explaining it instead.
+    @Test func startWaitsForADeviceThatIsntReady() {
+        var stock = Self.emulator
+        stock.rootAccess = .none
+        let model = makeModel()
+        model.apply(AndroidDeviceInventory(tools: .ready, devices: [stock]))
+
+        model.startCapture()
+        #expect(model.stage == .issue(stock, .needsRoot))
+    }
+
+    // A device row's menu starts and stops the device it names, whichever guide is on screen.
+    @MainActor @Test func sidebarMenuStartsAndStopsTheDeviceItNames() {
+        let center = NotificationCenter()
+        let iPhoneService = FakeIOSService()
+        let iPhoneModel = DeviceCaptureViewModel(monitor: IOSDeviceMonitor(service: iPhoneService, notificationCenter: center),
+                                                 service: iPhoneService, notificationCenter: center)
+        let androidService = FakeAndroidService()
+        let androidModel = AndroidCaptureViewModel(monitor: AndroidDeviceMonitor(service: androidService, notificationCenter: center),
+                                                   service: androidService, notificationCenter: center)
+        let controller = DeviceCaptureViewController(viewModel: iPhoneModel, androidViewModel: androidModel)
+        iPhoneModel.apply(IOSDeviceInventory(tools: .ready, devices: [Self.phone]))
+        androidModel.apply(AndroidDeviceInventory(tools: .ready, devices: [Self.emulator]))
+
+        // A device unplugged before the click starts nothing, not the first device that's left.
+        controller.startCapture(deviceID: "R58M-UNPLUGGED")
+        #expect(iPhoneModel.stage == .ready(Self.phone))
+        #expect(androidModel.stage == .ready(Self.emulator))
+
+        controller.startCapture(deviceID: Self.emulator.serial)
+        #expect(androidModel.stage == .starting(Self.emulator))
+        #expect(iPhoneModel.stage == .ready(Self.phone))
+
+        let process = androidService.complete()
+        controller.captureDidStart(for: PacketSourceDevice(Self.emulator))
+        androidModel.updateLiveCapture(capturingInterfaceIDs: ["en0", "adb:emulator-5554"], isCapturing: true)
+        #expect(controller.isCapturing(deviceID: Self.emulator.serial))
+        #expect(!controller.isCapturing(deviceID: Self.phone.udid))
+
+        // The guide moved on to the iPhone; stopping the Android row still stops the Android device.
+        controller.selectDevice(id: Self.phone.udid)
+        controller.stopCapture(deviceID: Self.emulator.serial)
+        #expect(process.stopCount == 1)
+        #expect(!controller.isCapturing(deviceID: Self.emulator.serial))
+        #expect(androidModel.stage == .ready(Self.emulator))
+    }
+
     @Test func sidebarSerialsAreRecognised() {
         let model = makeModel()
         model.apply(AndroidDeviceInventory(tools: .ready, devices: [Self.emulator]))
