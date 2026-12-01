@@ -75,29 +75,35 @@ enum TCPViewerSettingsPane: String, CaseIterable {
         }
     }
 
-    /// Words the sidebar search matches besides the title, mostly the labels shown inside the pane.
+    /// Words the sidebar search matches besides the title: the labels shown inside the pane, plus a few synonyms.
     var keywords: [String] {
         switch self {
         case .appearance:
-            ["Theme", "System", "Light", "Dark", "Font", "Font Size", "Monospaced", "Packet Text", "Preview",
-             "Restore Defaults"]
+            ["Theme", "System", "Light", "Dark", "macOS", "Font", "Font Size", "Monospaced", "Packet Text", "Tables",
+             "Payload", "Preview", "Restore Defaults"]
         case .privacy:
-            ["Analytics", "Usage Data", "Crash Report", "Crashes", "Sentry", "Privacy Policy", "Data"]
+            ["Analytics", "Share", "Proxyman", "Usage Data", "Diagnostics", "Anonymous", "Crash Report", "Crashes",
+             "Stability", "Personal Information", "Sentry", "Privacy Policy", "Data"]
         case .helperTool:
-            ["Install", "Uninstall", "Repair", "Relaunch", "Root", "Permissions", "BPF", "/dev/bpf", "Live Capture",
-             "System Settings", "Approval", "Open Helper Path"]
+            ["Helper", "Privileged", "Install", "Uninstall", "Repair", "Relaunch", "Ready", "Unavailable",
+             "Needs Approval", "Approval", "System Settings", "Root", "Live Capture Without Root",
+             "Capture Permissions", "Permissions", "BPF", "/dev/bpf", "Open Helper Path"]
         case .tlsDecryption:
-            ["TLS", "SSL", "HTTPS", "QUIC", "DTLS", "Decrypt", "Key Log", "SSLKEYLOGFILE", "Proxyman", "Chrome",
-             "Firefox", "curl", "Certificate"]
+            ["TLS", "SSL", "HTTPS", "HTTP", "QUIC", "DTLS", "Decrypt", "Key Log", "SSLKEYLOGFILE", "Choose Key Log File",
+             "Drop", "Change", "Show in Finder", "Finder", "Decrypt Open Captures Again", "Remove", "Proxyman",
+             "Chrome", "Firefox", "curl", "Certificate"]
         case .mcp:
-            ["Model Context Protocol", "Server", "AI", "Agents", "Claude Code", "Codex", "Manual", "Configuration",
-             "Redact", "Sensitive Data", "Privacy", "Copy", "PRO"]
+            ["Model Context Protocol", "MCP Server", "Enable MCP Server", "Server", "HTTP", "Localhost", "Port", "AI",
+             "Agents", "Claude Code", "Codex", "Manual", "Configuration", "Copy", "Redact", "Sensitive Data", "Privacy",
+             "PCAP", "PCAPNG", "Export", "Learn More", "PRO", "Unlock"]
         case .moreApps:
-            ["Proxyman", "Device MCP", "TinyShield", "Tiny Shield", "Apps", "Platforms", "iOS", "Android", "Windows",
-             "Linux", "Website"]
+            ["Proxyman", "Device MCP", "TCP Viewer", "TinyShield", "Tiny Shield", "Apps", "Platforms", "macOS", "iOS",
+             "Android", "Windows", "Linux", "Download", "App Store", "Google Play", "Open Website", "Website",
+             "Installed"]
         }
     }
 
+    // True when the title or a keyword contains the query; a blank query matches every pane.
     func matches(_ query: String) -> Bool {
         let query = TCPViewerSettingsSearch.normalized(query)
         return query.isEmpty || ([title] + keywords).contains { TCPViewerSettingsSearch.contains(query, in: $0) }
@@ -108,10 +114,12 @@ enum TCPViewerSettingsPane: String, CaseIterable {
 enum TCPViewerSettingsSearch {
     private static let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
 
+    // The query without surrounding spaces; empty means "no search".
     static func normalized(_ query: String) -> String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // Whether `text` contains the query; a blank query never matches.
     static func contains(_ query: String, in text: String) -> Bool {
         let query = normalized(query)
         return !query.isEmpty && text.range(of: query, options: options) != nil
@@ -135,28 +143,38 @@ enum TCPViewerSettingsSearch {
 /// Browser-style history: choosing a pane after going back drops the forward branch.
 struct TCPViewerSettingsHistory {
     private var panes: [TCPViewerSettingsPane] = []
-    private var index = -1
+    private(set) var position = -1
 
-    var canGoBack: Bool { index > 0 }
-    var canGoForward: Bool { index < panes.count - 1 }
+    var canGoBack: Bool { position > 0 }
+    var canGoForward: Bool { position < panes.count - 1 }
 
+    // Record `pane` after the current entry, unless it is the current entry already.
     mutating func visit(_ pane: TCPViewerSettingsPane) {
-        if panes.indices.contains(index), panes[index] == pane { return }
-        panes.removeSubrange((index + 1)...)
+        if panes.indices.contains(position), panes[position] == pane { return }
+        panes.removeSubrange((position + 1)...)
         panes.append(pane)
-        index = panes.count - 1
+        position = panes.count - 1
     }
 
+    // Forget every entry after `position`, so the next visit lands right after it.
+    mutating func truncate(after position: Int) {
+        guard panes.indices.contains(position) else { return }
+        panes.removeSubrange((position + 1)...)
+        self.position = position
+    }
+
+    // Step back one entry and return it, or nil at the start.
     mutating func back() -> TCPViewerSettingsPane? {
         guard canGoBack else { return nil }
-        index -= 1
-        return panes[index]
+        position -= 1
+        return panes[position]
     }
 
+    // Step forward one entry and return it, or nil at the end.
     mutating func forward() -> TCPViewerSettingsPane? {
         guard canGoForward else { return nil }
-        index += 1
-        return panes[index]
+        position += 1
+        return panes[position]
     }
 }
 
@@ -171,6 +189,8 @@ struct TCPViewerSettingsNavigation {
     private(set) var query = ""
     private(set) var selectedPane: TCPViewerSettingsPane
     private var history = TCPViewerSettingsHistory()
+    // History position before the current search first moved the selection; nil when no search is moving it.
+    private var searchOrigin: Int?
 
     init(selectedPane: TCPViewerSettingsPane = .appearance) {
         self.selectedPane = selectedPane
@@ -197,37 +217,51 @@ struct TCPViewerSettingsNavigation {
     }
 
     // Filter the sidebar; when the selected pane drops out, move to the first match so the detail follows the search.
+    // Panes a search passes through while typing share one history entry, so Back returns to where the search began.
     mutating func updateQuery(_ newQuery: String) {
         query = newQuery
         let results = results
         if let first = results.first, !results.contains(selectedPane) {
+            let origin = searchOrigin ?? history.position
+            searchOrigin = origin
+            history.truncate(after: origin)
             visit(first)
+        }
+        if TCPViewerSettingsSearch.normalized(newQuery).isEmpty {
+            searchOrigin = nil
         }
     }
 
     /// The user picked a pane in the sidebar.
     mutating func select(_ pane: TCPViewerSettingsPane) {
+        searchOrigin = nil
         visit(pane)
     }
 
     /// Opened from elsewhere (a menu, a capture window): clear the search so the pane is listed.
     mutating func show(_ pane: TCPViewerSettingsPane) {
         query = ""
+        searchOrigin = nil
         visit(pane)
     }
 
+    // Back clears the search, so the pane it lands on is always listed.
     mutating func goBack() {
         guard let pane = history.back() else { return }
         query = ""
+        searchOrigin = nil
         selectedPane = pane
     }
 
+    // Forward clears the search, so the pane it lands on is always listed.
     mutating func goForward() {
         guard let pane = history.forward() else { return }
         query = ""
+        searchOrigin = nil
         selectedPane = pane
     }
 
+    // Show `pane` and record it in history.
     private mutating func visit(_ pane: TCPViewerSettingsPane) {
         selectedPane = pane
         history.visit(pane)

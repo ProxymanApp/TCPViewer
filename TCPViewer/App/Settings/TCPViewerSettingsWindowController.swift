@@ -14,11 +14,12 @@ final class TCPViewerSettingsWindowController: NSWindowController {
     private static let historyItemIdentifier = NSToolbarItem.Identifier("TCPViewer.Settings.History")
 
     private var navigation = TCPViewerSettingsNavigation()
-    private let splitViewController = NSSplitViewController()
+    private let splitViewController = TCPViewerSettingsSplitViewController()
     private let sidebar = TCPViewerSettingsSidebarViewController()
     private let detail: TCPViewerSettingsDetailViewController
     private let historyControl = NSSegmentedControl()
 
+    // Build the split view, the toolbar and the first render; panes are created when first shown.
     init(
         configuration: AppConfiguration,
         networkHelperToolManager: any TCPViewerNetworkHelperToolManaging
@@ -36,7 +37,7 @@ final class TCPViewerSettingsWindowController: NSWindowController {
         detailItem.minimumThickness = 520
         splitViewController.addSplitViewItem(detailItem)
 
-        let window = TCPViewerSettingsWindow(contentViewController: splitViewController)
+        let window = NSWindow(contentViewController: splitViewController)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.setContentSize(NSSize(width: 880, height: 640))
@@ -44,9 +45,6 @@ final class TCPViewerSettingsWindowController: NSWindowController {
 
         super.init(window: window)
         sidebar.delegate = self
-        window.shortcutHandler = { [weak self] event in
-            self?.handleShortcut(event) ?? false
-        }
         setupToolbar(in: window)
         render()
         window.initialFirstResponder = sidebar.initialFirstResponder
@@ -63,6 +61,29 @@ final class TCPViewerSettingsWindowController: NSWindowController {
         navigation.show(pane)
         render()
     }
+
+    // MARK: Menu actions
+    // The main menu's View › Back/Forward and Edit › Filter items reach Settings through the responder chain,
+    // so their shortcuts (⌘[, ⌘], ⌘F) follow the user's keyboard layout and ignore Caps Lock.
+
+    // View › Back (⌘[).
+    @IBAction func navigateBackInTabHistory(_ sender: Any?) {
+        navigation.goBack()
+        render()
+    }
+
+    // View › Forward (⌘]).
+    @IBAction func navigateForwardInTabHistory(_ sender: Any?) {
+        navigation.goForward()
+        render()
+    }
+
+    // Edit › Filter (⌘F) focuses the Settings search, as it focuses the packet filter in capture windows.
+    @IBAction func focusStructuredFilter(_ sender: Any?) {
+        sidebar.focusSearchField()
+    }
+
+    // MARK: Rendering
 
     // Build a pane's SwiftUI content once; the detail controller keeps it for the window's lifetime.
     private static func makePaneView(
@@ -121,38 +142,35 @@ final class TCPViewerSettingsWindowController: NSWindowController {
     // Segment 0 goes back, segment 1 goes forward.
     @objc private func historyControlClicked(_ sender: NSSegmentedControl) {
         if sender.selectedSegment == 0 {
-            navigation.goBack()
+            navigateBackInTabHistory(sender)
         } else {
-            navigation.goForward()
+            navigateForwardInTabHistory(sender)
         }
-        render()
     }
+}
 
-    // ⌘F searches, ⌘[ and ⌘] go back and forward, as in Device MCP and System Settings.
-    private func handleShortcut(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return false }
-        switch event.charactersIgnoringModifiers {
-        case "f":
-            sidebar.focusSearchField()
-        case "[":
-            navigation.goBack()
-            render()
-        case "]":
-            navigation.goForward()
-            render()
+extension TCPViewerSettingsWindowController: NSMenuItemValidation {
+    // Enable Back/Forward only when there is somewhere to go; Filter always focuses the search.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(navigateBackInTabHistory(_:)):
+            navigation.canGoBack
+        case #selector(navigateForwardInTabHistory(_:)):
+            navigation.canGoForward
         default:
-            return false
+            true
         }
-        return true
     }
 }
 
 extension TCPViewerSettingsWindowController: TCPViewerSettingsSidebarViewControllerDelegate {
+    // The user typed in the sidebar search.
     func settingsSidebar(_ sidebar: TCPViewerSettingsSidebarViewController, didChangeQuery query: String) {
         navigation.updateQuery(query)
         render()
     }
 
+    // The user picked a pane in the sidebar.
     func settingsSidebar(_ sidebar: TCPViewerSettingsSidebarViewController, didSelect pane: TCPViewerSettingsPane) {
         navigation.select(pane)
         render()
@@ -160,14 +178,17 @@ extension TCPViewerSettingsWindowController: TCPViewerSettingsSidebarViewControl
 }
 
 extension TCPViewerSettingsWindowController: NSToolbarDelegate {
+    // The sidebar tracking separator keeps the history buttons over the detail column.
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.sidebarTrackingSeparator, Self.historyItemIdentifier]
     }
 
+    // Same as the defaults: the Settings toolbar can't be customized.
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
     }
 
+    // The back/forward control, placed before the window title.
     func toolbar(
         _ toolbar: NSToolbar,
         itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
@@ -183,13 +204,15 @@ extension TCPViewerSettingsWindowController: NSToolbarDelegate {
     }
 }
 
-/// Lets the window controller claim Settings shortcuts before the main menu (whose ⌘F filters packets).
-private final class TCPViewerSettingsWindow: NSWindow {
-    var shortcutHandler: ((NSEvent) -> Bool)?
+/// The Settings sidebar always shows: it holds the search and the pane list, and there is no button to bring it back.
+private final class TCPViewerSettingsSplitViewController: NSSplitViewController {
+    // View › Show Sidebar (⌃⌘S) does nothing in Settings.
+    override func toggleSidebar(_ sender: Any?) {}
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if shortcutHandler?(event) == true { return true }
-        return super.performKeyEquivalent(with: event)
+    // Disable View › Show Sidebar while Settings is the key window.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(toggleSidebar(_:)) { return false }
+        return super.validateUserInterfaceItem(item)
     }
 }
 
@@ -200,6 +223,7 @@ private final class TCPViewerSettingsDetailViewController: NSViewController {
     private var controllers: [TCPViewerSettingsPane: NSHostingController<TCPViewerSettingsPaneHost>] = [:]
     private weak var visibleController: NSViewController?
 
+    // `makeContent` builds a pane's view the first time it is shown.
     init(makeContent: @escaping (TCPViewerSettingsPane) -> AnyView) {
         self.makeContent = makeContent
         super.init(nibName: nil, bundle: nil)
@@ -210,6 +234,7 @@ private final class TCPViewerSettingsDetailViewController: NSViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // A plain container; the visible pane fills it.
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 660, height: 600))
     }

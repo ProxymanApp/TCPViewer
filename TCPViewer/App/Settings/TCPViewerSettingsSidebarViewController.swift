@@ -32,6 +32,7 @@ final class TCPViewerSettingsSidebarViewController: NSViewController {
     private var model = RenderModel(rows: [], selectedPane: .appearance, query: "")
     private var isRendering = false
 
+    // Search field on top, the pane list below it, and "No Results" centered over the empty list.
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 600))
         setupSearchField()
@@ -74,15 +75,10 @@ final class TCPViewerSettingsSidebarViewController: NSViewController {
             tableView.reloadData()
         }
         noResultsLabel.isHidden = !newModel.rows.isEmpty
-
-        if let row = newModel.rows.firstIndex(of: .pane(newModel.selectedPane)) {
-            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            tableView.scrollRowToVisible(row)
-        } else {
-            tableView.deselectAll(nil)
-        }
+        applySelection()
     }
 
+    // Move the keyboard to the search field and select its text, for ⌘F.
     func focusSearchField() {
         view.window?.makeFirstResponder(searchField)
         searchField.currentEditor()?.selectAll(nil)
@@ -92,6 +88,16 @@ final class TCPViewerSettingsSidebarViewController: NSViewController {
     var initialFirstResponder: NSView {
         _ = view
         return tableView
+    }
+
+    // Highlight the selected pane's row, or nothing when the search hides it.
+    private func applySelection() {
+        if let row = model.rows.firstIndex(of: .pane(model.selectedPane)) {
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            tableView.scrollRowToVisible(row)
+        } else {
+            tableView.deselectAll(nil)
+        }
     }
 
     // Search on every keystroke, like Device MCP's sidebar search.
@@ -126,6 +132,7 @@ final class TCPViewerSettingsSidebarViewController: NSViewController {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
     }
 
+    // Forward the typed query; ignore the echo of render() setting the field's text.
     @objc private func searchFieldChanged(_ sender: NSSearchField) {
         guard !isRendering else { return }
         delegate?.settingsSidebar(self, didChangeQuery: sender.stringValue)
@@ -133,25 +140,30 @@ final class TCPViewerSettingsSidebarViewController: NSViewController {
 }
 
 extension TCPViewerSettingsSidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
+    // One row per section header and per visible pane.
     func numberOfRows(in tableView: NSTableView) -> Int {
         model.rows.count
     }
 
+    // Section headers draw as source-list group rows.
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
         if case .section = model.rows[row] { return true }
         return false
     }
 
+    // Only panes can be selected; section headers can't.
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         if case .pane = model.rows[row] { return true }
         return false
     }
 
+    // Section headers are shorter than pane rows.
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if case .section = model.rows[row] { return Self.sectionRowHeight }
         return Self.paneRowHeight
     }
 
+    // Reuse one cell type per row kind.
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch model.rows[row] {
         case .section(let section):
@@ -169,10 +181,14 @@ extension TCPViewerSettingsSidebarViewController: NSTableViewDataSource, NSTable
         }
     }
 
+    // Report a pane the user picked; a click on empty space puts the shown pane's highlight back.
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !isRendering,
-              model.rows.indices.contains(tableView.selectedRow),
+        guard !isRendering else { return }
+        guard model.rows.indices.contains(tableView.selectedRow),
               case .pane(let pane) = model.rows[tableView.selectedRow] else {
+            isRendering = true
+            applySelection()
+            isRendering = false
             return
         }
         delegate?.settingsSidebar(self, didSelect: pane)
@@ -181,6 +197,7 @@ extension TCPViewerSettingsSidebarViewController: NSTableViewDataSource, NSTable
 
 /// Section header, e.g. "Capture".
 private final class SectionCellView: NSTableCellView {
+    // A small secondary label pinned to the row's bottom edge.
     init() {
         super.init(frame: .zero)
         let label = NSTextField(labelWithString: "")
@@ -209,9 +226,13 @@ private final class PaneCellView: NSTableCellView {
     private var title = ""
     private var query = ""
 
+    // Icon and title side by side, vertically centered.
     init() {
         super.init(frame: .zero)
         iconView.translatesAutoresizingMaskIntoConstraints = false
+        // Decorative: VoiceOver reads the title only. NSImageView exposes itself through its cell, so hide both.
+        iconView.setAccessibilityElement(false)
+        iconView.cell?.setAccessibilityElement(false)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.lineBreakMode = .byTruncatingTail
         addSubview(iconView)
@@ -238,6 +259,7 @@ private final class PaneCellView: NSTableCellView {
         didSet { updateTitle() }
     }
 
+    // Show `pane` with the current search highlighted in its title.
     func configure(pane: TCPViewerSettingsPane, query: String) {
         iconView.image = TCPViewerSettingsIconImage.make(symbolName: pane.symbolName, tint: pane.tintColor, size: 22)
         title = pane.title
@@ -246,20 +268,14 @@ private final class PaneCellView: NSTableCellView {
         updateTitle()
     }
 
-    // Draw the title with the search matches in the yellow find highlight.
+    // Draw the title with the shared find highlight over the row's own font and text color.
     private func updateTitle() {
-        let textColor: NSColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
-        let attributed = NSMutableAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-            .foregroundColor: textColor,
-        ])
-        for range in TCPViewerSettingsSearch.matchRanges(of: query, in: title) {
-            attributed.addAttributes([
-                .backgroundColor: NSColor.findHighlightColor,
-                .foregroundColor: NSColor.black,
-            ], range: NSRange(range, in: title))
-        }
-        titleLabel.attributedStringValue = attributed
+        var attributes = AttributeContainer()
+        attributes.appKit.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        attributes.appKit.foregroundColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
+        let highlighted = TCPViewerSettingsSearch.highlighted(title, query: query, attributes: attributes)
+        titleLabel.attributedStringValue = (try? NSAttributedString(highlighted, including: \.appKit))
+            ?? NSAttributedString(string: title)
     }
 }
 
@@ -267,7 +283,7 @@ private final class PaneCellView: NSTableCellView {
 enum TCPViewerSettingsIconImage {
     // Drawn on demand, so the colors follow the current Light or Dark appearance.
     static func make(symbolName: String, tint: NSColor, size: CGFloat) -> NSImage {
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             let radius = size * 0.25
             let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
             let top = tint.blended(withFraction: 0.18, of: .white) ?? tint
@@ -288,7 +304,5 @@ enum TCPViewerSettingsIconImage {
             ))
             return true
         }
-        image.accessibilityDescription = symbolName
-        return image
     }
 }

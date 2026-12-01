@@ -5,6 +5,7 @@
 //  Created by Proxyman LLC on 1/12/26.
 //
 
+import AppKit
 import Foundation
 import SwiftUI
 import Testing
@@ -35,10 +36,10 @@ struct TCPViewerSettingsNavigationTests {
         var navigation = TCPViewerSettingsNavigation(selectedPane: .mcp)
 
         navigation.updateQuery("proxyman")
-        #expect(navigation.selectedPane == .tlsDecryption)
+        #expect(navigation.selectedPane == .privacy)
 
-        navigation.updateQuery("key log")
-        #expect(navigation.selectedPane == .tlsDecryption)
+        navigation.updateQuery("share")
+        #expect(navigation.selectedPane == .privacy)
     }
 
     @Test func searchWithoutResultsKeepsTheCurrentPane() {
@@ -116,14 +117,60 @@ struct TCPViewerSettingsNavigationTests {
         #expect(TCPViewerSettingsSearch.matchRanges(of: "  ", in: text).isEmpty)
     }
 
-    @Test func highlightedTextMarksOnlyTheMatchedCharacters() {
-        let attributed = TCPViewerSettingsText.highlighted("Font Size", query: "size")
+    @Test func panesTypedThroughDuringOneSearchShareOneHistoryEntry() {
+        var navigation = TCPViewerSettingsNavigation()
 
-        let highlighted = attributed.runs
+        // "se" matches Privacy (Sentry) and "sens" matches MCP (Sensitive Data), never Appearance.
+        for query in ["s", "se", "sen", "sens"] {
+            navigation.updateQuery(query)
+        }
+        #expect(navigation.selectedPane == .mcp)
+
+        navigation.goBack()
+        #expect(navigation.selectedPane == .appearance)
+        #expect(!navigation.canGoBack)
+    }
+
+    @Test func clearingTheSearchKeepsItsPaneInHistory() {
+        var navigation = TCPViewerSettingsNavigation()
+        navigation.updateQuery("sentry")
+        navigation.updateQuery("")
+
+        navigation.updateQuery("finder")
+
+        #expect(navigation.selectedPane == .tlsDecryption)
+        navigation.goBack()
+        #expect(navigation.selectedPane == .privacy)
+    }
+
+    @Test func searchFindsLabelsShownInsidePanes() {
+        func panes(_ query: String) -> [TCPViewerSettingsPane] {
+            var navigation = TCPViewerSettingsNavigation()
+            navigation.updateQuery(query)
+            return navigation.results
+        }
+
+        #expect(panes("proxyman").contains(.privacy))
+        #expect(panes("finder") == [.tlsDecryption])
+        #expect(panes("macos") == [.appearance, .moreApps])
+    }
+
+    @Test func highlightedTextMarksOnlyTheMatchedCharactersForSwiftUIAndAppKit() {
+        var base = AttributeContainer()
+        base.appKit.foregroundColor = NSColor.labelColor
+        let attributed = TCPViewerSettingsSearch.highlighted("Font Size", query: "size", attributes: base)
+
+        let swiftUIMatches = attributed.runs
             .filter { $0.attributes[AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] != nil }
             .map { String(attributed[$0.range].characters) }
+        let appKitMatches = attributed.runs
+            .filter { $0.attributes[AttributeScopes.AppKitAttributes.BackgroundColorAttribute.self] != nil }
+            .map { String(attributed[$0.range].characters) }
+        let unmatchedColor = attributed.runs.first?.attributes[AttributeScopes.AppKitAttributes.ForegroundColorAttribute.self]
 
-        #expect(highlighted == ["Size"])
+        #expect(swiftUIMatches == ["Size"])
+        #expect(appKitMatches == ["Size"])
+        #expect(unmatchedColor == NSColor.labelColor)
         #expect(String(attributed.characters) == "Font Size")
     }
 }

@@ -15,6 +15,29 @@ extension EnvironmentValues {
     @Entry var tcpViewerSettingsSearchQuery = ""
 }
 
+extension TCPViewerSettingsSearch {
+    // `text` with every match of `query` in the yellow find highlight with dark text, readable in Light and Dark.
+    // The highlight is set in both the SwiftUI and AppKit scopes, so pane labels and sidebar titles share it.
+    static func highlighted(
+        _ text: String,
+        query: String,
+        attributes: AttributeContainer = AttributeContainer()
+    ) -> AttributedString {
+        var attributed = AttributedString(text, attributes: attributes)
+        for range in matchRanges(of: query, in: text) {
+            guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(range.upperBound, within: attributed) else {
+                continue
+            }
+            attributed[lower..<upper].swiftUI.backgroundColor = Color(nsColor: .findHighlightColor)
+            attributed[lower..<upper].swiftUI.foregroundColor = Color.black
+            attributed[lower..<upper].appKit.backgroundColor = NSColor.findHighlightColor
+            attributed[lower..<upper].appKit.foregroundColor = NSColor.black
+        }
+        return attributed
+    }
+}
+
 /// Root of every pane's hosting controller: hands the search text down so labels can highlight it.
 struct TCPViewerSettingsPaneHost: View {
     let query: String
@@ -35,21 +58,44 @@ struct TCPViewerSettingsText: View {
     }
 
     var body: some View {
-        Text(Self.highlighted(text, query: query))
+        Text(TCPViewerSettingsSearch.highlighted(text, query: query))
     }
+}
 
-    // Yellow find-highlight with dark text on every match, readable in Light and Dark mode.
-    static func highlighted(_ text: String, query: String) -> AttributedString {
-        var attributed = AttributedString(text)
-        for range in TCPViewerSettingsSearch.matchRanges(of: query, in: text) {
-            guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
-                  let upper = AttributedString.Index(range.upperBound, within: attributed) else {
-                continue
+/// Re-reads a pane's values when it appears and whenever AppConfiguration changes elsewhere (CLI, MCP, menus).
+private struct AppConfigurationRefresh: ViewModifier {
+    let configuration: AppConfiguration
+    let refresh: () -> Void
+
+    @State private var observer: NSObjectProtocol?
+
+    // Refresh on appear and observe changes only while the pane is on screen.
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                refresh()
+                guard observer == nil else { return }
+                observer = NotificationCenter.default.addObserver(
+                    forName: AppConfiguration.didChangeNotification,
+                    object: configuration,
+                    queue: .main
+                ) { _ in
+                    refresh()
+                }
             }
-            attributed[lower..<upper].backgroundColor = Color(nsColor: .findHighlightColor)
-            attributed[lower..<upper].foregroundColor = Color.black
-        }
-        return attributed
+            .onDisappear {
+                if let observer {
+                    NotificationCenter.default.removeObserver(observer)
+                }
+                observer = nil
+            }
+    }
+}
+
+private extension View {
+    // Keep a pane's @State in step with AppConfiguration; see AppConfigurationRefresh.
+    func refreshes(from configuration: AppConfiguration, _ refresh: @escaping () -> Void) -> some View {
+        modifier(AppConfigurationRefresh(configuration: configuration, refresh: refresh))
     }
 }
 
@@ -186,8 +232,13 @@ struct TCPViewerPrivacySettingsView: View {
         .onChange(of: sharesCrashReports) { _, newValue in
             configuration.sharesCrashReports = newValue
         }
+        .refreshes(from: configuration) {
+            sharesAnalytics = configuration.sharesAnalytics
+            sharesCrashReports = configuration.sharesCrashReports
+        }
     }
 
+    // Open an external page in the default browser.
     private func open(_ link: String) {
         guard let url = URL(string: link) else {
             return
@@ -205,6 +256,7 @@ private struct PrivacyDetail: View {
         self.text = text
     }
 
+    // Secondary callout text that wraps at a readable width.
     var body: some View {
         TCPViewerSettingsText(text)
             .font(.callout)
@@ -327,13 +379,22 @@ struct TCPViewerAppearanceSettingsView: View {
             configuration.appearanceTheme = newValue
             configuration.applyAppearance()
         }
+        .refreshes(from: configuration) {
+            readConfiguration()
+        }
     }
 
-    private func restoreAppearanceDefaults() {
-        configuration.resetAppearanceToDefaults()
+    // Copy the saved Appearance values into the controls.
+    private func readConfiguration() {
         packetFontSize = Double(configuration.packetFontSize)
         usesMonospacedPacketFont = configuration.usesMonospacedPacketFont
         appearanceTheme = configuration.appearanceTheme
+    }
+
+    // Reset only the Appearance settings and apply the default theme right away.
+    private func restoreAppearanceDefaults() {
+        configuration.resetAppearanceToDefaults()
+        readConfiguration()
         configuration.applyAppearance()
     }
 }
@@ -444,7 +505,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Install Helper Tool", systemImage: "arrow.down.circle")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .waitingForApproval:
             Button {
                 manager.openSystemSettings()
@@ -452,7 +512,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Open System Settings", systemImage: "gearshape")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .installedNeedsRelaunch:
             Button {
                 relaunchTCPViewer()
@@ -460,7 +519,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Relaunch TCP Viewer", systemImage: "arrow.triangle.2.circlepath")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .broken:
             Button {
                 snapshot = manager.repair { snapshot = $0 }
@@ -468,7 +526,6 @@ struct TCPViewerHelperToolSettingsView: View {
                 Label("Repair", systemImage: "wrench.and.screwdriver")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         case .ready:
             EmptyView()
         case .installing:
