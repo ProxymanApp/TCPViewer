@@ -104,7 +104,13 @@ struct DeviceCaptureGuideView: View {
                                         .animation(.easeOut(duration: 0.35).delay(reduceMotion ? 0 : 0.6)),
                                     removal: .opacity.animation(.easeIn(duration: 0.15))))
                         } else {
-                            Group {
+                            VStack(spacing: 8) {
+                                // What the page is for, right under the picture where the eye already is.
+                                Text("Capture TCP, UDP and more from iPhone and Android over USB")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if isAndroid {
                                     AndroidCaptureCaption(stage: model.androidStage, actions: actions)
                                 } else {
