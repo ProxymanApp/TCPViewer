@@ -72,7 +72,7 @@ struct DeviceSidebarTests {
         #expect(snapshot.contains(selection: .device("rvi1", .domain(PacketSourceDomainKey(rawValue: "weather.example.com", isMissingDomain: false)))))
     }
 
-    // The interface menu's Devices submenu lists what's plugged in now, with or without traffic, in sidebar order.
+    // The interface menu's Devices group lists what's plugged in now, with or without traffic, in sidebar order.
     @Test func pluggedDevicesListOnlyDevicesPluggedInNow() {
         let service = PacketSourceListService()
         service.updatePluggedDevices([Self.pixel, Self.phone])
@@ -80,8 +80,13 @@ struct DeviceSidebarTests {
         var state = PacketIngestState.empty
         state.append([packet(1, interface: "rvi1", app: "Weather", domain: "weather.example.com")], source: .live)
 
-        #expect(service.snapshot(for: state).pluggedDevices == [Self.pixel, Self.phone])
+        let snapshot = service.snapshot(for: state)
+        #expect(snapshot.pluggedDevices == [Self.pixel, Self.phone])
         #expect(PacketSourceListSnapshot.empty.pluggedDevices.isEmpty)
+        // The device chosen for Start resolves only while it's plugged in.
+        #expect(snapshot.pluggedDevice(withID: Self.pixel.id) == Self.pixel)
+        #expect(snapshot.pluggedDevice(withID: Self.tablet.id) == nil)
+        #expect(snapshot.pluggedDevice(withID: nil) == nil)
     }
 
     @Test func unpluggedDeviceKeepsItsTrafficAndName() throws {

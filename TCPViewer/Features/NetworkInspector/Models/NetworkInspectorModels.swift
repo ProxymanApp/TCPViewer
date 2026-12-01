@@ -638,8 +638,15 @@ struct NetworkInspectorSnapshot: Equatable {
     var malformedPacketCount: Int
     var selectedPacket: PacketSummary?
     var selectedPacketRowIndex: Int?
+    /// The device chosen in the interface menu for Start, while it's still plugged in.
+    var selectedCaptureDevice: PacketSourceDevice?
 
     var packetRows: [PacketTableRow] { packetTableRowStore.rows }
+
+    /// The device Start captures: the chosen one, while nothing is capturing; otherwise Start toggles this Mac's capture.
+    var deviceToStartCapture: PacketSourceDevice? {
+        isCaptureLocked ? nil : selectedCaptureDevice
+    }
 
     static func make(
         base: TCPViewerWindowSnapshot,
@@ -661,6 +668,7 @@ struct NetworkInspectorSnapshot: Equatable {
         structuredFilterGroup: PacketStructuredFilterGroup = .default,
         endpointStatisticsFilterLabel: String? = nil,
         isPacketTableFiltering: Bool = false,
+        selectedCaptureDevice: PacketSourceDevice? = nil,
         packetTableContent: PacketTableContent
     ) -> NetworkInspectorSnapshot {
         return NetworkInspectorSnapshot(
@@ -692,7 +700,8 @@ struct NetworkInspectorSnapshot: Equatable {
             selectedPacket: packetTableContent.selectedRowIndex(id: base.selectedPacketID) == nil
                 ? nil
                 : base.packetIngestState.packet(withID: base.selectedPacketID),
-            selectedPacketRowIndex: packetTableContent.selectedRowIndex(id: base.selectedPacketID)
+            selectedPacketRowIndex: packetTableContent.selectedRowIndex(id: base.selectedPacketID),
+            selectedCaptureDevice: selectedCaptureDevice
         )
     }
 
@@ -725,7 +734,8 @@ struct NetworkInspectorSnapshot: Equatable {
             lhs.packetTableUpdatePlan == rhs.packetTableUpdatePlan &&
             lhs.malformedPacketCount == rhs.malformedPacketCount &&
             lhs.selectedPacket?.id == rhs.selectedPacket?.id &&
-            lhs.selectedPacketRowIndex == rhs.selectedPacketRowIndex
+            lhs.selectedPacketRowIndex == rhs.selectedPacketRowIndex &&
+            lhs.selectedCaptureDevice == rhs.selectedCaptureDevice
     }
 
     var selectedPacketID: PacketSummary.ID? {

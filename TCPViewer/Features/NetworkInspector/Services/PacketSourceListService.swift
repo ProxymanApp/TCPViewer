@@ -196,6 +196,12 @@ struct PacketSourceListSnapshot: Equatable, Sendable {
         roots.first { $0.id == PacketSourceListTreeBuilder.devicesGroupID }?.children.compactMap(\.device) ?? []
     }
 
+    /// The plugged-in device with this UDID or serial; nil once it's unplugged.
+    func pluggedDevice(withID id: String?) -> PacketSourceDevice? {
+        guard let id else { return nil }
+        return pluggedDevices.first { $0.id == id }
+    }
+
     func contains(selection: PacketSourceListSelection) -> Bool {
         if selection == .allPackets {
             return true

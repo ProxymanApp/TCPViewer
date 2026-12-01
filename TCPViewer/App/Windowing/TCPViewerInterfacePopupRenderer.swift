@@ -106,20 +106,16 @@ private enum TCPViewerInterfaceMenuGroup: Hashable {
     }
 }
 
-/// A row of the interface menu's Devices submenu: capture a plugged-in device, or open the Device page's guide.
-enum TCPViewerInterfaceMenuDeviceAction: Equatable {
-    case capture(PacketSourceDevice)
-    case addDevice
-}
-
 struct TCPViewerInterfacePopupState {
     let interfaces: [CaptureInterfaceSummary]
     let selectedInterfaceID: String?
     let lastUsedInterfaceIDs: [String]
     let activeInterfaceID: String?
     let isCaptureLocked: Bool
-    /// Plugged-in iPhones, iPads and Android devices, listed under Devices.
+    /// Plugged-in iPhones, iPads and Android devices, listed under the Devices header.
     var devices: [PacketSourceDevice] = []
+    /// The device chosen for Start, shown instead of the interface while it's plugged in.
+    var selectedDeviceID: String?
 
     func isActiveInterface(_ interface: CaptureInterfaceSummary) -> Bool {
         // Match either the stable interface id or BSD name reported by the active-route resolver.
@@ -169,20 +165,34 @@ enum TCPViewerInterfacePopupRenderer {
                 !preferredInterfaceIDs.contains(interface.id)
         }
 
-        if !recentInterfaces.isEmpty {
-            addInterfaceGroupHeader("Last used", to: popup)
-            recentInterfaces.forEach { addInterfaceItem($0, state: state, to: popup) }
-            popup.menu?.addItem(.separator())
+        guard let menu = popup.menu else {
+            return
         }
 
-        preferredInterfaces.forEach { addInterfaceItem($0, state: state, to: popup) }
-        if !preferredInterfaces.isEmpty {
-            popup.menu?.addItem(.separator())
+        // Groups in order, each after a divider: Last used, common interfaces, Devices, then the Other submenu.
+        if !recentInterfaces.isEmpty {
+            addInterfaceGroupHeader("Last used", to: menu)
+            recentInterfaces.forEach { addInterfaceItem($0, state: state, to: menu) }
         }
-        // The submenus close the menu: Devices, then Other.
-        addDevices(state: state, to: popup)
-        addOtherInterfaces(otherInterfaces, state: state, to: popup)
-        if !selectInterfaceItem(
+        if !preferredInterfaces.isEmpty {
+            addSeparatorIfNeeded(to: menu)
+            preferredInterfaces.forEach { addInterfaceItem($0, state: state, to: menu) }
+        }
+        if !state.devices.isEmpty {
+            addSeparatorIfNeeded(to: menu)
+            addDeviceItems(state: state, to: menu)
+        }
+        if !otherInterfaces.isEmpty {
+            addSeparatorIfNeeded(to: menu)
+            addOtherInterfaces(otherInterfaces, state: state, to: popup)
+        }
+
+        // A chosen device that's still plugged in wins; otherwise the interface, else the first one.
+        let selectedDevice = selectItem(in: popup, widthConstraint: widthConstraint, maximumWidth: maximumWidth) {
+            guard let selectedDeviceID = state.selectedDeviceID else { return false }
+            return ($0 as? PacketSourceDevice)?.id == selectedDeviceID
+        }
+        if !selectedDevice, !selectInterfaceItem(
             with: state.selectedInterfaceID,
             in: popup,
             widthConstraint: widthConstraint,
@@ -202,17 +212,13 @@ enum TCPViewerInterfacePopupRenderer {
         maximumWidth: CGFloat? = TCPViewerInterfacePopupMetrics.maximumWidth
     ) -> Bool {
         // Select by represented identifier because recent grouping changes visible row order.
-        guard let identifier, let menu = popup.menu else {
+        guard let identifier else {
             return false
         }
 
-        for (index, item) in menu.items.enumerated() where item.representedObject as? String == identifier {
-            popup.selectItem(at: index)
-            updateWidth(of: popup, widthConstraint: widthConstraint, maximumWidth: maximumWidth)
-            return true
+        return selectItem(in: popup, widthConstraint: widthConstraint, maximumWidth: maximumWidth) {
+            $0 as? String == identifier
         }
-
-        return false
     }
 
     static func selectFirstInterfaceItem(
@@ -221,34 +227,42 @@ enum TCPViewerInterfacePopupRenderer {
         maximumWidth: CGFloat? = TCPViewerInterfacePopupMetrics.maximumWidth
     ) {
         // Avoid leaving the disabled group header as the visible popup title when no selection exists.
-        guard let menu = popup.menu else {
-            return
-        }
-
-        for (index, item) in menu.items.enumerated() where item.representedObject is String {
-            popup.selectItem(at: index)
-            updateWidth(of: popup, widthConstraint: widthConstraint, maximumWidth: maximumWidth)
-            return
-        }
+        selectItem(in: popup, widthConstraint: widthConstraint, maximumWidth: maximumWidth) { $0 is String }
     }
 
     static func selectedInterfaceIdentifier(from sender: Any) -> String? {
-        // Submenu rows send themselves, while normal popup rows update the popup selection.
-        if let menuItem = sender as? NSMenuItem {
-            return menuItem.representedObject as? String
-        }
-
-        if let popup = sender as? NSPopUpButton {
-            return popup.selectedItem?.representedObject as? String
-        }
-
-        return nil
+        representedObject(from: sender) as? String
     }
 
-    /// What a Devices submenu row asks for; nil for interface rows. Those rows aren't interfaces, so
-    /// `selectedInterfaceIdentifier(from:)` is nil for them and the popup keeps its interface selected.
-    static func deviceAction(from sender: Any) -> TCPViewerInterfaceMenuDeviceAction? {
-        (sender as? NSMenuItem)?.representedObject as? TCPViewerInterfaceMenuDeviceAction
+    /// The device a Devices row stands for; nil for interface rows, so picking a device never selects an interface.
+    static func selectedDevice(from sender: Any) -> PacketSourceDevice? {
+        representedObject(from: sender) as? PacketSourceDevice
+    }
+
+    // Submenu rows send themselves, while normal popup rows update the popup selection.
+    private static func representedObject(from sender: Any) -> Any? {
+        if let menuItem = sender as? NSMenuItem {
+            return menuItem.representedObject
+        }
+
+        return (sender as? NSPopUpButton)?.selectedItem?.representedObject
+    }
+
+    // Selects the first row whose represented object matches, resizing the popup for its title.
+    @discardableResult
+    private static func selectItem(
+        in popup: NSPopUpButton,
+        widthConstraint: NSLayoutConstraint?,
+        maximumWidth: CGFloat?,
+        where matches: (Any?) -> Bool
+    ) -> Bool {
+        guard let index = popup.menu?.items.firstIndex(where: { matches($0.representedObject) }) else {
+            return false
+        }
+
+        popup.selectItem(at: index)
+        updateWidth(of: popup, widthConstraint: widthConstraint, maximumWidth: maximumWidth)
+        return true
     }
 
     static func updateWidth(
@@ -344,41 +358,24 @@ enum TCPViewerInterfacePopupRenderer {
         popup.menu?.addItem(otherItem)
     }
 
-    // Each plugged-in device starts its capture when picked; Add Device… opens the connection guide.
-    private static func addDevices(state: TCPViewerInterfacePopupState, to popup: NSPopUpButton) {
-        let submenu = NSMenu(title: "Devices")
-        submenu.autoenablesItems = false
-        if state.devices.isEmpty {
-            let emptyItem = NSMenuItem(title: "No Devices Connected", action: nil, keyEquivalent: "")
-            emptyItem.isEnabled = false
-            submenu.addItem(emptyItem)
-        }
+    // The Devices header and one row per plugged-in device; picking a row only chooses what Start captures.
+    private static func addDeviceItems(state: TCPViewerInterfacePopupState, to menu: NSMenu) {
+        addInterfaceGroupHeader("Devices", to: menu)
+        let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
         for device in state.devices {
-            submenu.addItem(deviceMenuItem(device.name, systemImageName: device.kind.systemImageName, action: .capture(device), state: state, popup: popup))
+            let item = NSMenuItem(title: device.name, action: nil, keyEquivalent: "")
+            item.representedObject = device
+            item.isEnabled = !state.isCaptureLocked
+            item.image = TCPViewerUI.image(device.kind.systemImageName)?.withSymbolConfiguration(configuration)
+            menu.addItem(item)
         }
-        submenu.addItem(.separator())
-        submenu.addItem(deviceMenuItem("Add Device…", systemImageName: "plus.circle", action: .addDevice, state: state, popup: popup))
-
-        let devicesItem = NSMenuItem(title: "Devices", action: nil, keyEquivalent: "")
-        devicesItem.submenu = submenu
-        popup.menu?.addItem(devicesItem)
     }
 
-    private static func deviceMenuItem(
-        _ title: String,
-        systemImageName: String,
-        action: TCPViewerInterfaceMenuDeviceAction,
-        state: TCPViewerInterfacePopupState,
-        popup: NSPopUpButton
-    ) -> NSMenuItem {
-        // Submenu rows send themselves to the popup's action, like Other's rows.
-        let item = NSMenuItem(title: title, action: popup.action, keyEquivalent: "")
-        item.target = popup.target
-        item.representedObject = action
-        item.isEnabled = !state.isCaptureLocked
-        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        item.image = TCPViewerUI.image(systemImageName)?.withSymbolConfiguration(configuration)
-        return item
+    // Divides a group from the one above it.
+    private static func addSeparatorIfNeeded(to menu: NSMenu) {
+        if let lastItem = menu.items.last, !lastItem.isSeparatorItem {
+            menu.addItem(.separator())
+        }
     }
 
     private static func addInterfaceSections(
@@ -408,14 +405,6 @@ enum TCPViewerInterfacePopupRenderer {
         }
     }
 
-    private static func addInterfaceGroupHeader(_ title: String, to popup: NSPopUpButton) {
-        guard let menu = popup.menu else {
-            return
-        }
-
-        addInterfaceGroupHeader(title, to: menu)
-    }
-
     private static func addInterfaceGroupHeader(_ title: String, to menu: NSMenu) {
         // Add a disabled group label so each dropdown section reads as a menu group.
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -428,18 +417,6 @@ enum TCPViewerInterfacePopupRenderer {
         )
         item.isEnabled = false
         menu.addItem(item)
-    }
-
-    private static func addInterfaceItem(
-        _ interface: CaptureInterfaceSummary,
-        state: TCPViewerInterfacePopupState,
-        to popup: NSPopUpButton
-    ) {
-        guard let menu = popup.menu else {
-            return
-        }
-
-        addInterfaceItem(interface, state: state, to: menu)
     }
 
     private static func addInterfaceItem(

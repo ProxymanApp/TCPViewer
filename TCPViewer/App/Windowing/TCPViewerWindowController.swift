@@ -706,8 +706,8 @@ extension TCPViewerWindowController: TCPViewerToolbarDataSourceDelegate {
         rootViewController.selectInterface(identifier)
     }
 
-    func tcpviewerToolbarDataSource(_ dataSource: TCPViewerToolbarDataSource, didSelectDeviceAction action: TCPViewerInterfaceMenuDeviceAction) {
-        rootViewController.performDeviceAction(action)
+    func tcpviewerToolbarDataSource(_ dataSource: TCPViewerToolbarDataSource, didSelectDevice device: PacketSourceDevice) {
+        rootViewController.selectCaptureDevice(device)
     }
 
     func tcpviewerToolbarDataSourceDidToggleCapture(_ dataSource: TCPViewerToolbarDataSource) {

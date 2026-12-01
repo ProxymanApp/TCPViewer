@@ -438,8 +438,13 @@ final class TCPViewerRootViewController: NSViewController {
         }
     }
 
+    // Start captures the device chosen in the interface menu, if any; otherwise it starts or stops this Mac's capture.
     func toggleLiveCapture() {
-        viewModel.toggleLiveCapture()
+        if !viewModel.isOffline, let device = viewModel.snapshot.deviceToStartCapture {
+            startCapture(of: device)
+        } else {
+            viewModel.toggleLiveCapture()
+        }
     }
 
     func clearAllPackets() {
@@ -486,14 +491,9 @@ final class TCPViewerRootViewController: NSViewController {
         viewModel.selectInterface(identifier)
     }
 
-    /// The interface menu's Devices submenu: capture a device as its sidebar row's Start Capture does, or open the guide.
-    func performDeviceAction(_ action: TCPViewerInterfaceMenuDeviceAction) {
-        switch action {
-        case .capture(let device):
-            startCapture(of: device)
-        case .addDevice:
-            viewModel.selectWorkspaceMode(.device)
-        }
+    /// A device chosen in the interface menu: the next Start captures it.
+    func selectCaptureDevice(_ device: PacketSourceDevice) {
+        viewModel.selectCaptureDevice(device)
     }
 
     // Starting shows the device's page: its progress, or the step in the way; success then shows its packets.
@@ -1591,13 +1591,13 @@ extension TCPViewerRootViewController: TCPViewerMainEmptyStateViewControllerDele
 
     func tcpViewerMainEmptyStateViewController(
         _ controller: TCPViewerMainEmptyStateViewController,
-        didSelectDeviceAction action: TCPViewerInterfaceMenuDeviceAction
+        didSelectDevice device: PacketSourceDevice
     ) {
-        performDeviceAction(action)
+        selectCaptureDevice(device)
     }
 
     func tcpViewerMainEmptyStateViewControllerDidRequestStartCapture(_ controller: TCPViewerMainEmptyStateViewController) {
-        viewModel.toggleLiveCapture()
+        toggleLiveCapture()
     }
 }
 

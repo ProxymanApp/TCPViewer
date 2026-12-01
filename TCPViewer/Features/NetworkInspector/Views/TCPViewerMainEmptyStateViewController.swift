@@ -12,10 +12,10 @@ protocol TCPViewerMainEmptyStateViewControllerDelegate: AnyObject {
         _ controller: TCPViewerMainEmptyStateViewController,
         didSelectInterface identifier: String
     )
-    /// A row of the interface menu's Devices submenu was picked.
+    /// A device was chosen under the interface menu's Devices header: Start will capture it.
     func tcpViewerMainEmptyStateViewController(
         _ controller: TCPViewerMainEmptyStateViewController,
-        didSelectDeviceAction action: TCPViewerInterfaceMenuDeviceAction
+        didSelectDevice device: PacketSourceDevice
     )
     func tcpViewerMainEmptyStateViewControllerDidRequestStartCapture(_ controller: TCPViewerMainEmptyStateViewController)
 }
@@ -68,7 +68,8 @@ final class TCPViewerMainEmptyStateViewController: NSViewController {
                 lastUsedInterfaceIDs: sessionState.lastUsedInterfaceIDs,
                 activeInterfaceID: sessionState.activeInterfaceID,
                 isCaptureLocked: snapshot.isCaptureLocked,
-                devices: snapshot.sourceListSnapshot.pluggedDevices
+                devices: snapshot.sourceListSnapshot.pluggedDevices,
+                selectedDeviceID: snapshot.selectedCaptureDevice?.id
             ),
             widthConstraint: interfacePopupWidthConstraint,
             maximumWidth: nil
@@ -149,9 +150,15 @@ final class TCPViewerMainEmptyStateViewController: NSViewController {
     }
 
     @objc private func interfaceChanged(_ sender: Any) {
-        // A Devices row isn't an interface: hand it on, then fall through to keep the interface selected.
-        if let deviceAction = TCPViewerInterfacePopupRenderer.deviceAction(from: sender) {
-            delegate?.tcpViewerMainEmptyStateViewController(self, didSelectDeviceAction: deviceAction)
+        // A device row stays selected as the popup's title; it only chooses what Start captures.
+        if let device = TCPViewerInterfacePopupRenderer.selectedDevice(from: sender) {
+            TCPViewerInterfacePopupRenderer.updateWidth(
+                of: interfacePopup,
+                widthConstraint: interfacePopupWidthConstraint,
+                maximumWidth: nil
+            )
+            delegate?.tcpViewerMainEmptyStateViewController(self, didSelectDevice: device)
+            return
         }
         guard let identifier = TCPViewerInterfacePopupRenderer.selectedInterfaceIdentifier(from: sender) else {
             if !TCPViewerInterfacePopupRenderer.selectInterfaceItem(
