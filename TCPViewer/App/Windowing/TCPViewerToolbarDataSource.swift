@@ -43,6 +43,8 @@ private enum TCPViewerShareMenuItemIndex {
 
 protocol TCPViewerToolbarDataSourceDelegate: AnyObject {
     func tcpviewerToolbarDataSource(_ dataSource: TCPViewerToolbarDataSource, didSelectInterface identifier: String)
+    /// A device was chosen under the interface menu's Devices header: Start will capture it.
+    func tcpviewerToolbarDataSource(_ dataSource: TCPViewerToolbarDataSource, didSelectDevice device: PacketSourceDevice)
     func tcpviewerToolbarDataSourceDidToggleCapture(_ dataSource: TCPViewerToolbarDataSource)
     func tcpviewerToolbarDataSourceDidRequestClearAllPackets(_ dataSource: TCPViewerToolbarDataSource)
     func tcpviewerToolbarDataSourceDidRequestExportSession(_ dataSource: TCPViewerToolbarDataSource)
@@ -240,6 +242,8 @@ final class TCPViewerToolbarDataSource: NSObject {
         sharePopup.addItem(withTitle: "Export as pcap")
         sharePopup.addItem(withTitle: "Export as pcapng")
         sharePopup.imagePosition = .imageOnly
+        // The share icon alone says it opens a menu; the pull-down chevron beside it looked cluttered.
+        (sharePopup.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
         sharePopup.target = self
         sharePopup.action = #selector(shareActionSelected(_:))
         sharePopup.toolTip = "Share"
@@ -318,7 +322,9 @@ final class TCPViewerToolbarDataSource: NSObject {
                 selectedInterfaceID: viewModel.selectedInterfaceID,
                 lastUsedInterfaceIDs: viewModel.lastUsedInterfaceIDs,
                 activeInterfaceID: viewModel.activeInterfaceID,
-                isCaptureLocked: viewModel.isCaptureLocked
+                isCaptureLocked: viewModel.isCaptureLocked,
+                devices: viewModel.devices,
+                selectedDeviceID: viewModel.selectedDeviceID
             ),
             widthConstraint: interfacePopupWidthConstraint
         )
@@ -387,6 +393,12 @@ final class TCPViewerToolbarDataSource: NSObject {
     }
 
     @objc private func interfaceChanged(_ sender: Any) {
+        // A device row stays selected as the popup's title; it only chooses what Start captures.
+        if let device = TCPViewerInterfacePopupRenderer.selectedDevice(from: sender) {
+            TCPViewerInterfacePopupRenderer.updateWidth(of: interfacePopup, widthConstraint: interfacePopupWidthConstraint)
+            delegate?.tcpviewerToolbarDataSource(self, didSelectDevice: device)
+            return
+        }
         guard let identifier = TCPViewerInterfacePopupRenderer.selectedInterfaceIdentifier(from: sender) else {
             if !TCPViewerInterfacePopupRenderer.selectInterfaceItem(
                 with: viewModel.selectedInterfaceID,
@@ -538,6 +550,8 @@ private final class TCPViewerToolbarViewModel {
     private(set) var lastUsedInterfaceIDs: [String] = []
     private(set) var activeInterfaceID: String?
     private(set) var isCaptureLocked = false
+    private(set) var devices: [PacketSourceDevice] = []
+    private(set) var selectedDeviceID: String?
     private(set) var captureButtonTitle = "Start"
     private(set) var captureButtonImageName = "play.fill"
     private(set) var captureButtonTint = NSColor.systemGreen
@@ -566,6 +580,8 @@ private final class TCPViewerToolbarViewModel {
         activeInterfaceID = snapshot.base.sessionState.activeInterfaceID
         selectedInterfaceTitle = viewModel.selectedInterfaceTitle()
         isCaptureLocked = viewModel.isOffline || snapshot.isCaptureLocked
+        devices = snapshot.sourceListSnapshot.pluggedDevices
+        selectedDeviceID = snapshot.selectedCaptureDevice?.id
         captureButtonTitle = viewModel.captureButtonTitle()
         captureButtonImageName = viewModel.captureButtonSystemImage()
         captureButtonTint = snapshot.base.sessionState.canStop ? .systemRed : .systemGreen

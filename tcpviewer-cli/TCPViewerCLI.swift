@@ -48,6 +48,7 @@ struct TCPViewerCLI: ParsableCommand {
         subcommands: [
             AppCommand.self,
             InterfacesCommand.self,
+            DevicesCommand.self,
             WorkspaceCommand.self, TabsCommand.self, PaneCommand.self, SplitCommand.self,
             SourcesCommand.self, OverviewCommand.self, StatisticsCommand.self,
             DiffCommand.self,

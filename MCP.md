@@ -19,6 +19,7 @@ Start with `list_workspaces` or `list_tabs` to discover `workspace_id`, `tab_id`
 | `update_diff_pool`, `open_diff_view` | Choose the Left/Right items, display mode, and content the Diff window shows, and open that window |
 | `compare_diff_packets` | Read the differences between two pool items as a unified text diff or byte ranges |
 | `get_tls_decryption`, `update_tls_decryption` | Read or change the TLS key log file that decrypts HTTPS, TLS and QUIC in every capture |
+| `list_devices`, `start_device_capture`, `stop_device_capture` | List iPhones, iPads and Android devices connected to this Mac, and capture them alongside this Mac's traffic |
 
 Existing tools remain available. `get_capture_overview` still returns capture status and controls. `query_packets` remains a read-only packet query; `update_pane` changes the app's display filters. `start_capture.capture_filter` is the separate persistent BPF filter controlling future collection.
 
@@ -147,6 +148,39 @@ TCP Viewer decrypts TLS, DTLS and QUIC with an NSS key log file (`SSLKEYLOGFILE`
 `get_tls_decryption` returns `enabled`, `decrypting`, and `key_log` with the file's `path`, `status` (`ready`, `waiting_for_keys`, `reading`, `missing`, `unreadable`, or `not_key_log`), `tls_connection_count`, `key_count`, and `byte_count`. Key contents are never returned.
 
 `update_tls_decryption` takes `key_log_path` (absolute; an empty string removes the key log), `enabled`, and `decrypt_open_captures_again`. TCP Viewer checks that the file is a key log before using it; a rejected file changes nothing. It saves only the path and dissects open captures again, so decrypted packets read as `HTTP` or `HTTP2` in `query_packets` and their headers and bodies appear in `get_packet_details`, scrubbed by redaction like other decoded values. A running live capture decrypts new connections at once and the rest when it stops.
+
+## Connected devices
+
+TCP Viewer captures an iPhone or iPad plugged in over USB (iOS/iPadOS 27 or later, through its Remote Virtual Interface) and an Android phone or emulator that adb sees (through `tcpdump` as root). A device joins the live capture next to this Mac's own interface, exactly as the Device page's Start Capturing does.
+
+```json
+{"name":"list_devices","arguments":{}}
+```
+
+```json
+{"name":"start_device_capture","arguments":{"device_id":"emulator-5554"}}
+```
+
+```json
+{"name":"query_packets","arguments":{"filters":[{"field":"interface","operator":"equals","value":"adb:emulator-5554"}],"limit":20}}
+```
+
+```json
+{"name":"stop_device_capture","arguments":{"device_id":"emulator-5554"}}
+```
+
+`list_devices` reads both device lists fresh, starting adb's server if it isn't running, and returns `devices` plus `apple_tools` and `android_tools`. Each device has:
+
+- `id`: the iPhone's UDID or the adb serial, for `start_device_capture`.
+- `name`, `kind` (`iphone`, `ipad`, `android`), `platform`, `os_version`, `model`.
+- `connection`: `usb`, `emulator`, or `wifi`.
+- `status`: `ready` when it can be captured now. Otherwise one of `not_trusted`, `developer_mode_off`, `os_too_old`, `usb_debugging_not_allowed`, `offline`, `wifi_debugging`, `needs_root`, `unavailable`, `xcode_missing`, `xcode_not_set_up`, `devicectl_failed`, `adb_missing`, with a `message` telling the user what to do on the device or Mac.
+- `capturing`: whether the target tab captures it.
+- `capture_interface_id`: `rvi@<UDID>` or `adb:<serial>`, which the device's packets carry as `interface_id`. Filter `query_packets` on the `interface` field with it to read only that device's packets.
+
+`start_device_capture` takes `device_id` and the usual target selectors, and needs the live tab. When a capture is running, the device joins it and no packets are cleared. When nothing is capturing, this Mac's capture starts first, which clears the packet list like `start_capture`. It waits until the device is captured, up to about 25 seconds, or fails with the device's message, for example to trust this Mac, turn on Developer Mode, or allow USB debugging. It never changes what the pane shows. A device that is already captured returns success.
+
+`stop_device_capture` stops one device. This Mac's capture and the other devices carry on, and the device's packets stay. `stop_capture` still stops everything. Android needs root: use an emulator with a Google APIs system image, or a rooted phone. Wi-Fi debugging isn't supported, because `tcpdump` would capture its own adb traffic.
 
 ## Privacy and bounded work
 

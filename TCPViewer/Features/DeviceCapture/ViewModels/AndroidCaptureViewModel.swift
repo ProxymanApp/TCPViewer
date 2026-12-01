@@ -106,6 +106,12 @@ final class AndroidCaptureViewModel {
         devices.contains { $0.serial == serial }
     }
 
+    /// Whether the live capture took this page's stream for the device and still reads it, shown or not.
+    func isCapturing(serial: String) -> Bool {
+        attachedSerials[serial] != nil && liveCapture.isCapturing &&
+            liveCapture.interfaceIDs.contains(AndroidDevice.interfaceID(serial: serial))
+    }
+
     /// Shows this device's guide, e.g. after its row in the sidebar was clicked.
     func selectDevice(serial: String) {
         guard serial != selectedSerial else { return }
@@ -113,8 +119,9 @@ final class AndroidCaptureViewModel {
         recomputeStage()
     }
 
+    // Starts the shown device; a device that isn't ready keeps its guide step (e.g. Allow USB debugging).
     func startCapture() {
-        guard let device = stage.device, startingSerial == nil else { return }
+        guard stage.canStartCapture, let device = stage.device, startingSerial == nil else { return }
         startingSerial = device.serial
         failure = nil
         recomputeStage()
@@ -194,7 +201,7 @@ final class AndroidCaptureViewModel {
         guard let inventory else { return .loading }
         if inventory.tools == .adbMissing { return .adbMissing }
         guard let device = selectedDevice() else { return .waiting }
-        if attachedSerials[device.serial] != nil, liveCapture.isCapturing, liveCapture.interfaceIDs.contains(device.interfaceID) {
+        if isCapturing(serial: device.serial) {
             return .capturing(device, interfaceID: device.interfaceID)
         }
         if startingSerial == device.serial { return .starting(device) }

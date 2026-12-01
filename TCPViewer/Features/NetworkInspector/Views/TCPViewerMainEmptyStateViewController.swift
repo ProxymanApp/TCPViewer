@@ -12,6 +12,11 @@ protocol TCPViewerMainEmptyStateViewControllerDelegate: AnyObject {
         _ controller: TCPViewerMainEmptyStateViewController,
         didSelectInterface identifier: String
     )
+    /// A device was chosen under the interface menu's Devices header: Start will capture it.
+    func tcpViewerMainEmptyStateViewController(
+        _ controller: TCPViewerMainEmptyStateViewController,
+        didSelectDevice device: PacketSourceDevice
+    )
     func tcpViewerMainEmptyStateViewControllerDidRequestStartCapture(_ controller: TCPViewerMainEmptyStateViewController)
 }
 
@@ -62,7 +67,9 @@ final class TCPViewerMainEmptyStateViewController: NSViewController {
                 selectedInterfaceID: sessionState.selectedInterfaceID,
                 lastUsedInterfaceIDs: sessionState.lastUsedInterfaceIDs,
                 activeInterfaceID: sessionState.activeInterfaceID,
-                isCaptureLocked: snapshot.isCaptureLocked
+                isCaptureLocked: snapshot.isCaptureLocked,
+                devices: snapshot.sourceListSnapshot.pluggedDevices,
+                selectedDeviceID: snapshot.selectedCaptureDevice?.id
             ),
             widthConstraint: interfacePopupWidthConstraint,
             maximumWidth: nil
@@ -143,6 +150,16 @@ final class TCPViewerMainEmptyStateViewController: NSViewController {
     }
 
     @objc private func interfaceChanged(_ sender: Any) {
+        // A device row stays selected as the popup's title; it only chooses what Start captures.
+        if let device = TCPViewerInterfacePopupRenderer.selectedDevice(from: sender) {
+            TCPViewerInterfacePopupRenderer.updateWidth(
+                of: interfacePopup,
+                widthConstraint: interfacePopupWidthConstraint,
+                maximumWidth: nil
+            )
+            delegate?.tcpViewerMainEmptyStateViewController(self, didSelectDevice: device)
+            return
+        }
         guard let identifier = TCPViewerInterfacePopupRenderer.selectedInterfaceIdentifier(from: sender) else {
             if !TCPViewerInterfacePopupRenderer.selectInterfaceItem(
                 with: selectedInterfaceID,

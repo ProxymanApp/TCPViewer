@@ -23,6 +23,8 @@ final class IOSDeviceMonitor {
     private var pendingDetailRefresh = false
     /// Device pages on screen: while any is, every poll reads trust and Developer Mode too.
     private var detailDemand = 0
+    /// Callers of `refresh(completion:)` waiting for the next full read to land.
+    private var refreshCompletions: [() -> Void] = []
 
     init(service: IOSDeviceServicing = IOSDeviceService.shared, notificationCenter: NotificationCenter = .default) {
         self.service = service
@@ -52,8 +54,10 @@ final class IOSDeviceMonitor {
         if wantsDetails { refresh() }
     }
 
-    /// Reads everything now (devicectl included), e.g. when the user asks to reconnect.
-    func refresh() {
+    /// Reads everything now (devicectl included), e.g. when the user asks to reconnect. `completion` runs on the
+    /// main queue once a full read started after this call has landed in `inventory`.
+    func refresh(completion: (() -> Void)? = nil) {
+        if let completion { refreshCompletions.append(completion) }
         guard !isRefreshing else {
             pendingDetailRefresh = true
             return
@@ -78,7 +82,11 @@ final class IOSDeviceMonitor {
             if self.pendingDetailRefresh {
                 self.pendingDetailRefresh = false
                 self.read(includeDetails: true)
+                return
             }
+            let completions = self.refreshCompletions
+            self.refreshCompletions = []
+            completions.forEach { $0() }
         }
     }
 }

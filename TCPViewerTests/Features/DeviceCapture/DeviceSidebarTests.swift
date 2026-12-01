@@ -21,9 +21,15 @@ struct DeviceSidebarTests {
         service.updatePluggedDevices([Self.phone])
 
         let devices = try #require(service.snapshot(for: .empty).roots.first { $0.id == PacketSourceListTreeBuilder.devicesGroupID })
-        #expect(devices.children.map(\.title) == ["Device", "Ironman"])
+        #expect(devices.children.map(\.title) == ["Add Device", "Ironman"])
+        // Add Device leads the group and opens the connection guide; it isn't a device itself.
+        let addDevice = devices.children[0]
+        #expect(addDevice.systemImageName == "plus.circle")
+        #expect(addDevice.workspaceMode == .device)
+        #expect(addDevice.device == nil)
         let row = devices.children[1]
-        #expect(row.deviceID == Self.phone.id)
+        #expect(row.device == Self.phone)
+        #expect(row.selection == nil)
         #expect(row.workspaceMode == .device)
         #expect(row.systemImageName == "iphone")
         #expect(row.children.isEmpty)
@@ -47,6 +53,9 @@ struct DeviceSidebarTests {
         let phoneRow = try #require(devices.children.first { $0.title == "Ironman" })
         #expect(phoneRow.count == 2)
         #expect(phoneRow.selection == .device("rvi0", .allPackets))
+        // Still plugged in, so its menu can stop or restart the capture; its Apps and Domains rows can't.
+        #expect(phoneRow.device == Self.phone)
+        #expect(phoneRow.children.allSatisfy { $0.device == nil })
         #expect(phoneRow.children.map(\.title) == ["Apps", "Domains"])
         #expect(phoneRow.children[0].children.map(\.title) == ["Zalo"])
         #expect(phoneRow.children[0].children[0].children.map(\.title) == ["log.api.zaloapp.com"])
@@ -63,6 +72,23 @@ struct DeviceSidebarTests {
         #expect(snapshot.contains(selection: .device("rvi1", .domain(PacketSourceDomainKey(rawValue: "weather.example.com", isMissingDomain: false)))))
     }
 
+    // The interface menu's Devices group lists what's plugged in now, with or without traffic, in sidebar order.
+    @Test func pluggedDevicesListOnlyDevicesPluggedInNow() {
+        let service = PacketSourceListService()
+        service.updatePluggedDevices([Self.pixel, Self.phone])
+        service.rememberDevice(Self.tablet, interfaceID: "rvi1")
+        var state = PacketIngestState.empty
+        state.append([packet(1, interface: "rvi1", app: "Weather", domain: "weather.example.com")], source: .live)
+
+        let snapshot = service.snapshot(for: state)
+        #expect(snapshot.pluggedDevices == [Self.pixel, Self.phone])
+        #expect(PacketSourceListSnapshot.empty.pluggedDevices.isEmpty)
+        // The device chosen for Start resolves only while it's plugged in.
+        #expect(snapshot.pluggedDevice(withID: Self.pixel.id) == Self.pixel)
+        #expect(snapshot.pluggedDevice(withID: Self.tablet.id) == nil)
+        #expect(snapshot.pluggedDevice(withID: nil) == nil)
+    }
+
     @Test func unpluggedDeviceKeepsItsTrafficAndName() throws {
         let service = PacketSourceListService()
         service.updatePluggedDevices([Self.phone])
@@ -73,8 +99,25 @@ struct DeviceSidebarTests {
 
         service.updatePluggedDevices([])
         let devices = try #require(service.snapshot(for: state).roots.first { $0.id == PacketSourceListTreeBuilder.devicesGroupID })
-        #expect(devices.children.map(\.title) == ["Device", "Ironman"])
+        #expect(devices.children.map(\.title) == ["Add Device", "Ironman"])
         #expect(devices.children[1].count == 1)
+        // Unplugged, there's nothing left to capture: its row only narrows the packets.
+        #expect(devices.children[1].device == nil)
+    }
+
+    // The menu starts or stops a capture and copies the device's name and the identifier its tools use.
+    @Test func deviceMenuNamesItsActionsByDeviceAndCaptureState() {
+        let idle = PacketSourceListDeviceMenu(device: Self.phone, isCapturing: false)
+        #expect(idle.captureTitle == "Start Capture")
+        #expect(idle.copyActions == [
+            PacketSourceListCopyAction(menuTitle: "Copy Device Name", value: "Ironman"),
+            PacketSourceListCopyAction(menuTitle: "Copy UDID", value: "UDID-PHONE"),
+        ])
+
+        let capturing = PacketSourceListDeviceMenu(device: Self.pixel, isCapturing: true)
+        #expect(capturing.captureTitle == "Stop Capture")
+        #expect(capturing.copyActions.map(\.menuTitle) == ["Copy Device Name", "Copy Serial Number"])
+        #expect(capturing.copyActions.last?.value == "emulator-5554")
     }
 
     @Test func deviceSelectionsMatchOnlyThatDevicesPackets() {

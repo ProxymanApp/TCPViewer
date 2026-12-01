@@ -133,6 +133,9 @@ final class TCPViewerMCPFakeDataSource: TCPViewerMCPDataSource {
     var stopped = false
     var cleared = false
     var revealedPacketID: UInt64?
+    var deviceList = TCPViewerMCPDeviceList()
+    var startedDeviceID: String?
+    var stoppedDeviceID: String?
 
     init(packets: [PacketSummary] = [makeMCPPacket(id: 1), makeMCPPacket(id: 2, protocolName: "DNS", domain: "dns.example")]) {
         self.packets = packets
@@ -236,6 +239,20 @@ final class TCPViewerMCPFakeDataSource: TCPViewerMCPDataSource {
         }
         revealedPacketID = id
         return .success(())
+    }
+
+    func mcpListDevices(completion: @escaping (Result<TCPViewerMCPDeviceList, Error>) -> Void) {
+        completion(.success(deviceList))
+    }
+
+    func mcpStartDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        startedDeviceID = deviceID
+        completeControl(completion)
+    }
+
+    func mcpStopDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        stoppedDeviceID = deviceID
+        completeControl(completion)
     }
 
     private func completeControl(_ completion: @escaping (Result<Void, Error>) -> Void) {

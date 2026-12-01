@@ -122,6 +122,40 @@ struct DeviceCaptureViewModelTests {
         #expect(model.stage == .ready(Self.phone))
     }
 
+    // The sidebar's Start Capture can reach a device the guide can't start yet: it keeps showing the fix instead.
+    @Test func startWaitsForADeviceThatIsntReady() {
+        var untrusted = Self.phone
+        untrusted.isPaired = false
+        let delegate = RecordingDelegate()
+        let model = makeModel()
+        model.delegate = delegate
+        model.apply(IOSDeviceInventory(tools: .ready, devices: [untrusted]))
+
+        model.startCapture()
+        #expect(model.stage == .issue(untrusted, .notTrusted))
+        #expect(delegate.preparedInterfaces.isEmpty)
+    }
+
+    // The sidebar asks about each device's row, not only the one the guide shows.
+    @Test func capturingIsKnownForADeviceTheGuideDoesntShow() {
+        let service = FakeDeviceService()
+        service.startResult = .success("rvi0")
+        let tablet = IOSDevice(udid: "UDID-2", name: "Test iPad", modelName: nil, isIPad: true, osVersion: "27.2",
+                               developerMode: .enabled, isPaired: true)
+        let model = makeModel(service: service)
+        model.apply(IOSDeviceInventory(tools: .ready, devices: [Self.phone, tablet]))
+        model.startCapture()
+        model.captureDidStart()
+        model.updateLiveCapture(capturingInterfaceIDs: ["en0", "rvi@UDID-1"], isCapturing: true)
+
+        model.selectDevice(udid: tablet.udid)
+        #expect(model.isCapturing(udid: Self.phone.udid))
+        #expect(!model.isCapturing(udid: tablet.udid))
+
+        model.updateLiveCapture(capturingInterfaceIDs: ["en0", "rvi@UDID-1"], isCapturing: false)
+        #expect(!model.isCapturing(udid: Self.phone.udid))
+    }
+
     @Test func choosingAnotherDeviceSwitchesTheGuide() {
         let tablet = IOSDevice(udid: "UDID-2", name: "Test iPad", modelName: nil, isIPad: true, osVersion: "25.0",
                                developerMode: .enabled, isPaired: true)

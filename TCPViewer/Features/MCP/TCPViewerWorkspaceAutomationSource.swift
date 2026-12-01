@@ -124,6 +124,49 @@ final class TCPViewerWorkspaceAutomationSource: TCPViewerMCPDataSource {
         live.stopLiveCapture { Self.finish(live, expected: .stopped, completion: completion) }
     }
 
+    // MARK: Connected devices
+
+    /// The command's tab; device capture goes through its panes' Device pages.
+    private var tab: TCPViewerWorkspaceTab? {
+        isBoundToCommand ? (isValid ? commandTab : nil) : windowController?.selectedTab
+    }
+
+    func mcpListDevices(completion: @escaping (Result<TCPViewerMCPDeviceList, Error>) -> Void) {
+        TCPViewerMCPDeviceCapture.refreshInventories { [weak self] iOS, android in
+            var list = TCPViewerMCPDeviceList(iOS: iOS, android: android)
+            let panes = self?.tab?.contentController?.panes ?? []
+            list.capturingDeviceIDs = Set(list.deviceIDs.filter { id in panes.contains { $0.isCapturingDevice(id: id) } })
+            completion(.success(list))
+        }
+    }
+
+    func mcpStartDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let tab, let pane = tab.pane, let live else { completion(.failure(Self.unavailable)); return }
+        guard !tab.isOffline else {
+            completion(.failure(TCPViewerMCPDataSourceError.invalidState(
+                "This tab shows a saved capture. Target the live tab from list_tabs to capture a device."
+            )))
+            return
+        }
+        guard live.networkHelperToolSnapshot.status.allowsLiveCapture else {
+            completion(.failure(TCPViewerMCPDataSourceError.invalidState(live.networkHelperToolSnapshot.message))); return
+        }
+        // When idle, this Mac's capture starts first, and that needs the interface inventory.
+        live.performInitialLoadIfNeeded {
+            pane.startDeviceCaptureForAutomation(deviceID: deviceID, completion: completion)
+        }
+    }
+
+    func mcpStopDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        // Either pane of a split tab may have started the device, so stop it where it runs.
+        let panes = tab?.contentController?.panes ?? []
+        guard let pane = panes.first(where: { $0.isCapturingDevice(id: deviceID) }) else {
+            completion(.failure(TCPViewerMCPDataSourceError.invalidState("This tab isn't capturing the device \(deviceID).")))
+            return
+        }
+        pane.stopDeviceCaptureForAutomation(deviceID: deviceID, completion: completion)
+    }
+
     // Native phase events can arrive after the control callback; poll only this bounded operation.
     private static func finish(_ controller: TCPViewerWorkspaceController, expected: CaptureSessionState.Phase,
                                remaining: Int = 100, completion: @escaping (Result<Void, Error>) -> Void) {

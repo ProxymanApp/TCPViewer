@@ -107,8 +107,9 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
     let kind: PacketSourceListItemKind
     let selection: PacketSourceListSelection?
     let workspaceMode: NetworkInspectorWorkspaceMode?
-    /// Set on a plugged-in device's row before it has traffic: selecting it opens that device's Device page.
-    let deviceID: String?
+    /// Set on a plugged-in device's row: its menu starts or stops capturing it, and before it has traffic
+    /// (no `selection`) selecting the row opens that device's Device page.
+    let device: PacketSourceDevice?
     let children: [PacketSourceListItem]
 
     init(
@@ -120,7 +121,7 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
         kind: PacketSourceListItemKind,
         selection: PacketSourceListSelection?,
         workspaceMode: NetworkInspectorWorkspaceMode? = nil,
-        deviceID: String? = nil,
+        device: PacketSourceDevice? = nil,
         children: [PacketSourceListItem]
     ) {
         self.id = id
@@ -131,7 +132,7 @@ struct PacketSourceListItem: Identifiable, Equatable, Sendable {
         self.kind = kind
         self.selection = selection
         self.workspaceMode = workspaceMode
-        self.deviceID = deviceID
+        self.device = device
         self.children = children
     }
 
@@ -190,6 +191,17 @@ struct PacketSourceListSnapshot: Equatable, Sendable {
         return names
     }
 
+    /// Plugged-in devices in sidebar order, for the interface menu's Devices submenu; looks only at the Devices group.
+    var pluggedDevices: [PacketSourceDevice] {
+        roots.first { $0.id == PacketSourceListTreeBuilder.devicesGroupID }?.children.compactMap(\.device) ?? []
+    }
+
+    /// The plugged-in device with this UDID or serial; nil once it's unplugged.
+    func pluggedDevice(withID id: String?) -> PacketSourceDevice? {
+        guard let id else { return nil }
+        return pluggedDevices.first { $0.id == id }
+    }
+
     func contains(selection: PacketSourceListSelection) -> Bool {
         if selection == .allPackets {
             return true
@@ -237,6 +249,7 @@ struct PacketSourceListSnapshot: Equatable, Sendable {
             kind: item.kind,
             selection: item.selection,
             workspaceMode: item.workspaceMode,
+            device: item.device,
             children: filteredChildren
         )
     }
@@ -341,6 +354,24 @@ enum PacketSourceListCopyPolicy {
     private static func trimmed(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+/// A plugged-in device's own actions at the top of its sidebar row's menu.
+struct PacketSourceListDeviceMenu: Equatable {
+    let device: PacketSourceDevice
+    /// This tab captures the device now, so the menu stops it instead of starting it.
+    let isCapturing: Bool
+
+    var captureTitle: String { isCapturing ? "Stop Capture" : "Start Capture" }
+    var captureSystemImageName: String { isCapturing ? "stop.circle" : "record.circle" }
+
+    // The device's name, and the identifier Xcode (UDID) or adb (serial) knows it by.
+    var copyActions: [PacketSourceListCopyAction] {
+        [
+            PacketSourceListCopyAction(menuTitle: "Copy Device Name", value: device.name),
+            PacketSourceListCopyAction(menuTitle: device.kind == .android ? "Copy Serial Number" : "Copy UDID", value: device.id),
+        ]
     }
 }
 
@@ -1043,7 +1074,7 @@ final class PacketSourceListService {
                 ?? devicesByInterface.first { $0.value.id == device.id }?.key
             if let interfaceID { shownInterfaces.insert(interfaceID) }
             rows.append(PacketSourceListTreeBuilder.DeviceRow(
-                id: device.id, name: device.name, kind: device.kind,
+                id: device.id, name: device.name, kind: device.kind, isPluggedIn: true,
                 interfaceID: interfaceID, traffic: interfaceID.flatMap { deviceBuckets[$0]?.traffic }
             ))
         }
@@ -1052,7 +1083,7 @@ final class PacketSourceListService {
             rows.append(PacketSourceListTreeBuilder.DeviceRow(
                 id: "interface:\(interfaceID)", name: device?.name ?? DeviceCaptureInterface.placeholderName(interfaceID),
                 kind: device?.kind ?? (interfaceID.hasPrefix(AndroidDevice.interfaceIDPrefix) ? .android : .iPhone),
-                interfaceID: interfaceID, traffic: deviceBuckets[interfaceID]?.traffic
+                isPluggedIn: false, interfaceID: interfaceID, traffic: deviceBuckets[interfaceID]?.traffic
             ))
         }
         return rows
@@ -1396,6 +1427,8 @@ enum PacketSourceListTreeBuilder {
         let id: String
         let name: String
         let kind: PacketSourceDevice.Kind
+        /// Plugged in now, so its menu can capture it; a device that left keeps only its traffic.
+        let isPluggedIn: Bool
         let interfaceID: String?
         let traffic: ScopedTrafficBucket?
     }
@@ -1555,7 +1588,7 @@ enum PacketSourceListTreeBuilder {
                     ),
                 ]
             ),
-            // The Device page guides connecting an iPhone or iPad over USB and captures its traffic.
+            // Add Device opens the Device page, which guides connecting an iPhone, iPad or Android device.
             PacketSourceListItem(
                 id: devicesGroupID,
                 title: "Devices",
@@ -1567,8 +1600,8 @@ enum PacketSourceListTreeBuilder {
                 children: [
                     PacketSourceListItem(
                         id: deviceItemID,
-                        title: "Device",
-                        systemImageName: "iphone",
+                        title: "Add Device",
+                        systemImageName: "plus.circle",
                         iconFilePath: nil,
                         count: nil,
                         kind: .favorite,
@@ -1732,10 +1765,11 @@ enum PacketSourceListTreeBuilder {
         devices.map { device in
             let idPrefix = "device:\(device.id)"
             let systemImageName = device.kind.systemImageName
+            let pluggedDevice = device.isPluggedIn ? PacketSourceDevice(id: device.id, name: device.name, kind: device.kind) : nil
             guard let interfaceID = device.interfaceID, let traffic = device.traffic, traffic.packetCount > 0 else {
                 return PacketSourceListItem(
                     id: idPrefix, title: device.name, systemImageName: systemImageName, iconFilePath: nil, count: nil,
-                    kind: .favorite, selection: nil, workspaceMode: .device, deviceID: device.id, children: []
+                    kind: .favorite, selection: nil, workspaceMode: .device, device: pluggedDevice, children: []
                 )
             }
             return PacketSourceListItem(
@@ -1746,6 +1780,7 @@ enum PacketSourceListTreeBuilder {
                 count: traffic.packetCount,
                 kind: .folder,
                 selection: .device(interfaceID, .allPackets),
+                device: pluggedDevice,
                 children: makeScopedChildren(
                     traffic: traffic,
                     idPrefix: idPrefix,

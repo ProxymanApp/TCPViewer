@@ -1091,6 +1091,8 @@ final class NetworkInspectorViewModel {
     private var automationUseCount = 0
     var automationMutationIsRunning = false
     private(set) var isClosed = false
+    /// The device this tab's Start captures, chosen in the interface menu; choosing an interface clears it.
+    private(set) var selectedCaptureDeviceID: String?
     private var inspectorThicknessByPlacement: [NetworkInspectorPlacement: CGFloat] = [:]
 
     var isOffline: Bool { captureWorkspace.kind == .offline }
@@ -1669,8 +1671,15 @@ final class NetworkInspectorViewModel {
 
     func selectInterface(_ identifier: String) {
         cancelPendingInspectorFilterApplication()
+        selectedCaptureDeviceID = nil
         selectedSidebar = .interface(identifier)
         controller.selectInterface(identifier)
+        rebuildSnapshot()
+    }
+
+    // Choose the device Start captures; nothing starts until Start is pressed.
+    func selectCaptureDevice(_ device: PacketSourceDevice) {
+        selectedCaptureDeviceID = device.id
         rebuildSnapshot()
     }
 
@@ -3769,6 +3778,7 @@ final class NetworkInspectorViewModel {
             structuredFilterGroup: structuredFilterGroup,
             endpointStatisticsFilterLabel: endpointStatisticsFilterLabel,
             isPacketTableFiltering: isPacketTableFiltering,
+            selectedCaptureDevice: sourceListSnapshot.pluggedDevice(withID: selectedCaptureDeviceID),
             packetTableContent: packetTableContent
         )
         guard updatedSnapshot != snapshot else {

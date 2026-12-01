@@ -23,6 +23,10 @@ final class AndroidDeviceMonitor {
     private var pendingRefresh = false
     /// Android guides on screen: while any is, a poll starts adb's server if it isn't running.
     private var pageDemand = 0
+    /// A caller asked the next read to start adb's server, e.g. automation listing devices.
+    private var startsServerOnNextRead = false
+    /// Callers of `refresh(startingServer:completion:)` waiting for the next read to land.
+    private var refreshCompletions: [() -> Void] = []
 
     init(service: AndroidDeviceServicing = AndroidDeviceService.shared, notificationCenter: NotificationCenter = .default) {
         self.service = service
@@ -52,8 +56,11 @@ final class AndroidDeviceMonitor {
         if isVisible { refresh() }
     }
 
-    /// Reads the device list now, e.g. when the user asks to check again.
-    func refresh() {
+    /// Reads the device list now, e.g. when the user asks to check again. `startingServer` starts adb's server for
+    /// this read; `completion` runs on the main queue once a read started after this call has landed in `inventory`.
+    func refresh(startingServer: Bool = false, completion: (() -> Void)? = nil) {
+        if startingServer { startsServerOnNextRead = true }
+        if let completion { refreshCompletions.append(completion) }
         guard !isRefreshing else {
             pendingRefresh = true
             return
@@ -68,7 +75,9 @@ final class AndroidDeviceMonitor {
 
     private func read() {
         isRefreshing = true
-        service.refresh(startsServer: pageDemand > 0) { [weak self] inventory in
+        let startsServer = pageDemand > 0 || startsServerOnNextRead
+        startsServerOnNextRead = false
+        service.refresh(startsServer: startsServer) { [weak self] inventory in
             guard let self else { return }
             self.isRefreshing = false
             if inventory != self.inventory {
@@ -78,7 +87,11 @@ final class AndroidDeviceMonitor {
             if self.pendingRefresh {
                 self.pendingRefresh = false
                 self.read()
+                return
             }
+            let completions = self.refreshCompletions
+            self.refreshCompletions = []
+            completions.forEach { $0() }
         }
     }
 }

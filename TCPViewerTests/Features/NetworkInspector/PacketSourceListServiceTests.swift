@@ -21,7 +21,7 @@ struct PacketSourceListServiceTests {
         #expect(snapshot.roots[0].children.map(\.title) == ["Overview"])
         #expect(snapshot.roots[0].children[0].workspaceMode == .overview)
         #expect(snapshot.roots[0].children[0].count == nil)
-        #expect(snapshot.roots[1].children.map(\.title) == ["Device"])
+        #expect(snapshot.roots[1].children.map(\.title) == ["Add Device"])
         #expect(snapshot.roots[1].children[0].workspaceMode == .device)
         #expect(snapshot.roots[2].children.map(\.title) == ["Pinned", "Saved"])
         #expect(snapshot.firstItem { $0.id == PacketSourceListTreeBuilder.filesGroupID } == nil)
@@ -735,7 +735,7 @@ struct PacketSourceListServiceTests {
 
         #expect(filtered.roots.map(\.title) == ["Capture", "Devices", "All"])
         #expect(filtered.roots[0].children.map(\.title) == ["Overview"])
-        #expect(filtered.roots[1].children.map(\.title) == ["Device"])
+        #expect(filtered.roots[1].children.map(\.title) == ["Add Device"])
         #expect(filtered.roots[2].children.map(\.title) == ["Apps"])
         #expect(filtered.roots[2].children.first?.children.map(\.title) == ["Google Chrome"])
     }

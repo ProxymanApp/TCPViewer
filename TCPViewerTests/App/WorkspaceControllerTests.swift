@@ -1539,6 +1539,128 @@ struct WindowControllerTests {
         #expect(otherMenu.items.first { $0.representedObject as? String == "awdl0" }?.isEnabled == false)
     }
 
+    // Plugged-in devices get their own group right below Last used; picking one only selects it.
+    @Test func interfacePopupListsConnectedDevicesAsAGroup() throws {
+        let pixel = PacketSourceDevice(id: "emulator-5554", name: "Pixel 10 Pro 2", kind: .android)
+        let phone = PacketSourceDevice(id: "UDID-PHONE", name: "Test iPhone", kind: .iPhone)
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let width = popup.widthAnchor.constraint(equalToConstant: 0)
+
+        TCPViewerInterfacePopupRenderer.configure(popup)
+        TCPViewerInterfacePopupRenderer.render(
+            popup,
+            state: TCPViewerInterfacePopupState(
+                interfaces: [
+                    makeInterface(id: "en0", displayName: "Wi-Fi"),
+                    makeInterface(id: "pktap0", displayName: "All Interfaces"),
+                    makeInterface(id: "lo0", displayName: "Loopback", isLoopback: true),
+                ],
+                selectedInterfaceID: "en0",
+                lastUsedInterfaceIDs: ["en0"],
+                activeInterfaceID: nil,
+                isCaptureLocked: false,
+                devices: [pixel, phone]
+            ),
+            widthConstraint: width
+        )
+
+        let menu = try #require(popup.menu)
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == [
+            "Last used", "Wi-Fi", "-",
+            "Devices", "Pixel 10 Pro 2", "Test iPhone", "-",
+            "All Interfaces", "-",
+            "Other",
+        ])
+        #expect(menu.items.first { $0.title == "Devices" }?.isEnabled == false)
+        #expect(popup.selectedItem?.representedObject as? String == "en0")
+        let interfaceWidth = width.constant
+
+        // A device row is a plain popup row: choosing it makes it the popup's title and never an interface.
+        let pixelIndex = try #require(menu.items.firstIndex { $0.title == "Pixel 10 Pro 2" })
+        let pixelItem = menu.items[pixelIndex]
+        #expect(pixelItem.isEnabled)
+        #expect(pixelItem.image != nil)
+        #expect(pixelItem.submenu == nil)
+        popup.selectItem(at: pixelIndex)
+        #expect(popup.titleOfSelectedItem == "Pixel 10 Pro 2")
+        #expect(TCPViewerInterfacePopupRenderer.selectedDevice(from: popup) == pixel)
+        #expect(TCPViewerInterfacePopupRenderer.selectedInterfaceIdentifier(from: popup) == nil)
+        TCPViewerInterfacePopupRenderer.updateWidth(of: popup, widthConstraint: width)
+        #expect(width.constant > interfaceWidth)
+    }
+
+    // The chosen device stays the popup's title on every render, until it's unplugged.
+    @Test func interfacePopupShowsTheChosenDeviceUntilItIsUnplugged() throws {
+        let pixel = PacketSourceDevice(id: "emulator-5554", name: "Pixel 10 Pro 2", kind: .android)
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        TCPViewerInterfacePopupRenderer.configure(popup)
+        func render(devices: [PacketSourceDevice]) {
+            TCPViewerInterfacePopupRenderer.render(
+                popup,
+                state: TCPViewerInterfacePopupState(
+                    interfaces: [makeInterface(id: "en0", displayName: "Wi-Fi")],
+                    selectedInterfaceID: "en0",
+                    lastUsedInterfaceIDs: ["en0"],
+                    activeInterfaceID: nil,
+                    isCaptureLocked: false,
+                    devices: devices,
+                    selectedDeviceID: pixel.id
+                ),
+                widthConstraint: nil
+            )
+        }
+
+        render(devices: [pixel])
+        #expect(popup.titleOfSelectedItem == "Pixel 10 Pro 2")
+        #expect(TCPViewerInterfacePopupRenderer.selectedDevice(from: popup) == pixel)
+
+        // Unplugged: no Devices group, and the interface is back in the title.
+        render(devices: [])
+        let menu = try #require(popup.menu)
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Last used", "Wi-Fi"])
+        #expect(popup.selectedItem?.representedObject as? String == "en0")
+    }
+
+    // Start captures the chosen device only while nothing is capturing; Stop still stops the whole capture.
+    @Test func startCapturesTheChosenDeviceOnlyWhileIdle() {
+        let suiteName = "device-start-\(UUID())"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let inspector = NetworkInspectorViewModel(userDefaults: defaults)
+        defer { inspector.close() }
+        let pixel = PacketSourceDevice(id: "emulator-5554", name: "Pixel 10 Pro 2", kind: .android)
+        var snapshot = inspector.snapshot
+        snapshot.base.sessionState.phase = .ready
+        #expect(snapshot.deviceToStartCapture == nil)
+
+        snapshot.selectedCaptureDevice = pixel
+        #expect(snapshot.deviceToStartCapture == pixel)
+        for phase in [CaptureSessionState.Phase.starting, .running, .paused] {
+            snapshot.base.sessionState.phase = phase
+            #expect(snapshot.deviceToStartCapture == nil)
+        }
+        snapshot.base.sessionState.phase = .stopped
+        #expect(snapshot.deviceToStartCapture == pixel)
+    }
+
+    // Choosing a device is remembered per tab; choosing an interface goes back to this Mac's capture.
+    @Test func choosingAnInterfaceClearsTheChosenDevice() {
+        let suiteName = "device-choice-\(UUID())"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let inspector = NetworkInspectorViewModel(userDefaults: defaults)
+        defer { inspector.close() }
+        // Not plugged into this Mac, so the snapshot never resolves it.
+        let unplugged = PacketSourceDevice(id: "TEST-UNPLUGGED-DEVICE", name: "Test Phone", kind: .android)
+
+        inspector.selectCaptureDevice(unplugged)
+        #expect(inspector.selectedCaptureDeviceID == unplugged.id)
+        #expect(inspector.snapshot.selectedCaptureDevice == nil)
+
+        inspector.selectInterface("en0")
+        #expect(inspector.selectedCaptureDeviceID == nil)
+    }
+
     @Test func clearAllToolbarButtonTooltipShowsShortcut() throws {
         let dataSource = TCPViewerToolbarDataSource()
 

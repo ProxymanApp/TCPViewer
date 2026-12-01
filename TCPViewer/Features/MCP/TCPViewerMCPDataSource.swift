@@ -56,10 +56,28 @@ protocol TCPViewerMCPDataSource: AnyObject {
     func mcpStopCapture(completion: @escaping (Result<Void, Error>) -> Void)
     func mcpClearPackets() -> Result<Int, Error>
     func mcpRevealPacket(id: PacketSummary.ID) -> Result<Void, Error>
+    /// Connected iPhones, iPads and Android devices, read fresh, and which of them this target captures.
+    func mcpListDevices(completion: @escaping (Result<TCPViewerMCPDeviceList, Error>) -> Void)
+    /// Adds a connected device to this target's live capture, starting this Mac's capture first when idle.
+    func mcpStartDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void)
+    func mcpStopDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void)
 }
 
 extension TCPViewerMCPDataSource {
     func sourceForCommand() -> any TCPViewerMCPDataSource { self }
+
+    // Devices are captured through a window's Device page, so a bare pane source can't reach them.
+    func mcpListDevices(completion: @escaping (Result<TCPViewerMCPDeviceList, Error>) -> Void) {
+        completion(.failure(TCPViewerMCPDataSourceError.invalidState("Open a TCP Viewer window to capture connected devices.")))
+    }
+
+    func mcpStartDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        completion(.failure(TCPViewerMCPDataSourceError.invalidState("Open a TCP Viewer window to capture connected devices.")))
+    }
+
+    func mcpStopDeviceCapture(deviceID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        completion(.failure(TCPViewerMCPDataSourceError.invalidState("Open a TCP Viewer window to capture connected devices.")))
+    }
 
     func mcpWorkspaceSnapshot() -> TCPViewerMCPWorkspaceSnapshot {
         mcpWorkspaceSnapshot(packetLimit: 0, packetOffset: 0, packetOrder: .recent)

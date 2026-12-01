@@ -123,7 +123,8 @@ enum TCPViewerAutomationCommandRouter {
             try model.beginAutomation()
             let sourceIdentity = model.captureSnapshotForCommands.packetIngestState.backingIdentity
             let lineage = model.captureSnapshotForCommands.packetIngestState.packetLineageRevision
-            let changesCapture = [.startCapture, .clearPackets].contains(command)
+            // A device start can begin this Mac's capture first, which replaces the packet list like start_capture.
+            let changesCapture = [.startCapture, .clearPackets, .startDeviceCapture, .stopDeviceCapture].contains(command)
             let done: Completion = { result in
                 DispatchQueue.main.async {
                     let state = model.captureSnapshotForCommands.packetIngestState

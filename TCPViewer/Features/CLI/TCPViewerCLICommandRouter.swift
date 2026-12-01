@@ -125,6 +125,9 @@ final class TCPViewerCLICommandRouter: TCPViewerCLICommandRouting {
         case .diffOpen: .openDiffView
         case .appStatus: .getAppStatus
         case .interfacesList: .listInterfaces
+        case .devicesList: .listDevices
+        case .devicesStart: .startDeviceCapture
+        case .devicesStop: .stopDeviceCapture
         case .captureStatus: .getCaptureOverview
         case .captureStart: .startCapture
         case .capturePause: .pauseCapture

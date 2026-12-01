@@ -438,6 +438,73 @@ struct SidebarOutlineReloadPolicyTests {
         #expect(titles.contains("Open in Split View"))
     }
 
+    // A plugged-in device without traffic opens its Device page; its menu starts capturing it.
+    @MainActor
+    @Test func pluggedInDeviceRowMenuStartsItsCapture() async throws {
+        let pixel = PacketSourceDevice(id: "emulator-5554", name: "Pixel 10 Pro 2", kind: .android)
+        let controller = SidebarViewController()
+        let recorder = SidebarSelectionRecorder()
+        controller.delegate = recorder
+        controller.loadViewIfNeeded()
+        controller.render(snapshot: makeSnapshot(
+            sourceListSnapshot: snapshotWithDevice(pixel),
+            selectedSelection: .allPackets,
+            packetMutation: .none
+        ))
+
+        let outlineView = try #require(findOutlineScrollView(in: controller.view)?.documentView as? NSOutlineView)
+        let deviceRow = try #require(row(withItemID: "device:emulator-5554", in: outlineView))
+        // Let the render's deferred selection sync finish first, as it would before a user's click.
+        await Task.yield()
+        outlineView.selectRowIndexes(IndexSet(integer: deviceRow), byExtendingSelection: false)
+        #expect(recorder.selectedDeviceIDs == [pixel.id])
+
+        let menu = try #require(outlineView.menu)
+        controller.menuNeedsUpdate(menu)
+
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Start Capture", "-", "Copy Device Name", "Copy Serial Number"])
+        let startItem = try #require(menu.items.first)
+        NSApp.sendAction(try #require(startItem.action), to: startItem.target, from: startItem)
+        #expect(recorder.startedDevices == [pixel])
+        #expect(recorder.stoppedDevices.isEmpty)
+    }
+
+    // A device being captured selects its packets; its menu stops it, above the usual Export.
+    @MainActor
+    @Test func capturedDeviceRowMenuStopsItsCaptureAboveExport() async throws {
+        let phone = PacketSourceDevice(id: "UDID-PHONE", name: "Ironman", kind: .iPhone)
+        let selection = PacketSourceListSelection.device(phone.captureIdentifier, .allPackets)
+        let controller = SidebarViewController()
+        let recorder = SidebarSelectionRecorder()
+        recorder.capturingDeviceIDs = [phone.id]
+        controller.delegate = recorder
+        controller.loadViewIfNeeded()
+        controller.render(snapshot: makeSnapshot(
+            sourceListSnapshot: snapshotWithDevice(phone, packetCount: 3),
+            selectedSelection: selection,
+            packetMutation: .none
+        ))
+
+        let outlineView = try #require(findOutlineScrollView(in: controller.view)?.documentView as? NSOutlineView)
+        #expect(outlineView.selectedRow == row(withItemID: "device:UDID-PHONE", in: outlineView))
+        await Task.yield()
+        controller.outlineViewSelectionDidChange(Notification(
+            name: NSOutlineView.selectionDidChangeNotification,
+            object: outlineView
+        ))
+        #expect(recorder.selectedSelection == selection)
+        #expect(recorder.selectedDeviceIDs.isEmpty)
+
+        let menu = try #require(outlineView.menu)
+        controller.menuNeedsUpdate(menu)
+
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Stop Capture", "-", "Copy Device Name", "Copy UDID", "-", "Export"])
+        let stopItem = try #require(menu.items.first)
+        NSApp.sendAction(try #require(stopItem.action), to: stopItem.target, from: stopItem)
+        #expect(recorder.stoppedDevices == [phone])
+        #expect(recorder.startedDevices.isEmpty)
+    }
+
     @MainActor
     @Test func selectingImportedFileExpandsFilesGroupAndSelectsFileRow() async throws {
         let fileID = ImportedCaptureFileID(rawValue: "/tmp/sidebar-import.pcapng")
@@ -617,6 +684,20 @@ struct SidebarOutlineReloadPolicyTests {
             filterText: filterText,
             selectedSelection: selectedSelection,
             packetMutation: packetMutation
+        )
+    }
+
+    // One plugged-in device; with `packetCount` it has captured traffic on its capture identifier.
+    private func snapshotWithDevice(_ device: PacketSourceDevice, packetCount: Int = 0) -> PacketSourceListSnapshot {
+        var traffic = PacketSourceListTreeBuilder.ScopedTrafficBucket()
+        traffic.packetCount = packetCount
+        return PacketSourceListTreeBuilder.makeSnapshot(
+            appBuckets: [],
+            domainBuckets: [],
+            devices: [PacketSourceListTreeBuilder.DeviceRow(
+                id: device.id, name: device.name, kind: device.kind, isPluggedIn: true,
+                interfaceID: device.captureIdentifier, traffic: traffic
+            )]
         )
     }
 
@@ -896,4 +977,25 @@ private final class SidebarSelectionRecorder: SidebarViewControllerDelegate {
     func sidebarViewController(_ controller: SidebarViewController, didRequestDelete action: PacketSourceListDeletionAction) {}
 
     func sidebarViewController(_ controller: SidebarViewController, didRequestExport selection: PacketSourceListSelection, format: CaptureFileFormat) {}
+
+    var capturingDeviceIDs: Set<String> = []
+    var selectedDeviceIDs: [String] = []
+    var startedDevices: [PacketSourceDevice] = []
+    var stoppedDevices: [PacketSourceDevice] = []
+
+    func sidebarViewController(_ controller: SidebarViewController, didSelectDevice deviceID: String) {
+        selectedDeviceIDs.append(deviceID)
+    }
+
+    func sidebarViewController(_ controller: SidebarViewController, isCapturing device: PacketSourceDevice) -> Bool {
+        capturingDeviceIDs.contains(device.id)
+    }
+
+    func sidebarViewController(_ controller: SidebarViewController, didRequestStartCaptureOf device: PacketSourceDevice) {
+        startedDevices.append(device)
+    }
+
+    func sidebarViewController(_ controller: SidebarViewController, didRequestStopCaptureOf device: PacketSourceDevice) {
+        stoppedDevices.append(device)
+    }
 }
