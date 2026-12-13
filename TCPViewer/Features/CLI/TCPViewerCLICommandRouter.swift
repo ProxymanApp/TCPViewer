@@ -20,7 +20,7 @@ final class TCPViewerCLICommandRouter: TCPViewerCLICommandRouting {
     private lazy var mcpRouter = TCPViewerMCPCommandRouter(
         dataSourceProvider: { [weak self] in self?.dataSourceOverride?() ?? TCPViewerMCPServiceProvider.shared.activeSource() },
         isLicenseAuthorized: { [licenseService] in licenseService.isLicenseAuthorized },
-        requiresAuthorizedLicense: false,
+        metersFreeCalls: false,
         redactionEnabled: { false },
         diffAutomation: { [weak self] in self?.appDelegate?.diffAutomation }
     )

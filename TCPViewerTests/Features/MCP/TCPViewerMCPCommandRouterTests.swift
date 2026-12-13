@@ -291,6 +291,7 @@ struct TCPViewerMCPCommandRouterTests {
         let unauthorized = TCPViewerMCPCommandRouter(
             dataSourceProvider: { source },
             isLicenseAuthorized: { false },
+            freeCallAllowance: TCPViewerMCPFreeCallAllowance(limit: 0),
             redactionEnabled: { true }
         )
         #expect(!(await routeMCP(unauthorized, command: .getAppStatus)).success)
@@ -298,7 +299,7 @@ struct TCPViewerMCPCommandRouterTests {
         let cliAuthorizedRouter = TCPViewerMCPCommandRouter(
             dataSourceProvider: { source },
             isLicenseAuthorized: { false },
-            requiresAuthorizedLicense: false,
+            metersFreeCalls: false,
             redactionEnabled: { false }
         )
         let cliStatus = await routeMCP(cliAuthorizedRouter, command: .getAppStatus)
@@ -391,6 +392,71 @@ struct TCPViewerMCPCommandRouterTests {
         #expect(throws: Error.self) {
             try policy.destination(path: fifo.path, format: .pcap, overwrite: true)
         }
+    }
+
+    @Test func freeCallsMeterUnlicensedMCPCallsAndPROIsUnlimited() async {
+        let source = TCPViewerMCPFakeDataSource()
+        var isAuthorized = false
+        let allowance = TCPViewerMCPFreeCallAllowance(limit: 2)
+        let router = TCPViewerMCPCommandRouter(
+            dataSourceProvider: { source },
+            isLicenseAuthorized: { isAuthorized },
+            freeCallAllowance: allowance,
+            redactionEnabled: { false }
+        )
+
+        // A typo is rejected before it can use a free call.
+        #expect(!(await routeRaw(router, command: "made_up")).success)
+        #expect(allowance.remainingCount == 2)
+
+        let first = await routeMCP(router, command: .getAppStatus)
+        #expect(first.success)
+        #expect(first.value("free_tool_calls_remaining") == .int(1))
+        #expect((await routeMCP(router, command: .getCaptureOverview)).success)
+        #expect(allowance.remainingCount == 0)
+
+        let usedUp = await routeMCP(router, command: .getAppStatus)
+        #expect(!usedUp.success)
+        #expect(usedUp.error == TCPViewerMCPCommandRouterError.freeCallsUsedUp(limit: 2).errorDescription)
+        #expect(usedUp.error?.contains("Unlock TCP Viewer PRO") == true)
+
+        // PRO works after the free calls are used up and reports no free-call count.
+        isAuthorized = true
+        let pro = await routeMCP(router, command: .getAppStatus)
+        #expect(pro.success)
+        #expect(pro.value("free_tool_calls_remaining") == nil)
+        #expect(allowance.remainingCount == 0)
+
+        // The CLI shares the router but never uses MCP free calls.
+        let cliAllowance = TCPViewerMCPFreeCallAllowance(limit: 0)
+        let cli = TCPViewerMCPCommandRouter(
+            dataSourceProvider: { source },
+            isLicenseAuthorized: { false },
+            metersFreeCalls: false,
+            freeCallAllowance: cliAllowance,
+            redactionEnabled: { false }
+        )
+        let cliStatus = await routeMCP(cli, command: .getAppStatus)
+        #expect(cliStatus.success)
+        #expect(cliStatus.value("free_tool_calls_remaining") == nil)
+    }
+
+    @Test func freeCallAllowanceStopsAtItsLimitAndPostsChanges() {
+        let allowance = TCPViewerMCPFreeCallAllowance(limit: 2)
+        var notificationCount = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: TCPViewerMCPFreeCallAllowance.didChangeNotification,
+            object: allowance,
+            queue: nil
+        ) { _ in notificationCount += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        #expect(TCPViewerMCPFreeCallAllowance.defaultLimit == 50)
+        #expect(allowance.consume())
+        #expect(allowance.consume())
+        #expect(!allowance.consume())
+        #expect(allowance.remainingCount == 0)
+        #expect(notificationCount == 2)
     }
 
     private func makeRouter(

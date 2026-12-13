@@ -1112,8 +1112,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MCP runs without PRO too; the command router meters free tool calls.
     private func updateMCPServerAvailability() {
-        if appConfiguration.isMCPServerEnabled && TCPViewerLicenseService.shared.isLicenseAuthorized {
+        if appConfiguration.isMCPServerEnabled {
             TCPViewerMCPHTTPServer.shared.start()
         } else {
             TCPViewerMCPHTTPServer.shared.stop()

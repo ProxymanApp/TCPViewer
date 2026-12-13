@@ -49,7 +49,7 @@ TCP Viewer captures and reads network packets on macOS. It uses system `libpcap`
 - Check the capture status.
 - List network interfaces.
 - Find packets with a simple prompt.
-- Available with TCP Viewer PRO.
+- Free for 50 tool calls each launch. TCP Viewer PRO unlocks unlimited tool calls.
 
 <p align="center">
   <img src="README.assets/tcp-viewer-mcp.jpg" alt="Codex asking TCP Viewer MCP about capture status, interfaces, and packets" width="760">
