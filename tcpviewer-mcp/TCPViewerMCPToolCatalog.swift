@@ -54,17 +54,17 @@ enum TCPViewerMCPToolCatalog {
         ),
         Tool(
             name: TCPViewerMCPCommand.queryPackets.rawValue,
-            title: "Query Packets",
             description: "Read and filter packets that TCP Viewer has already captured. Use this by default when the user asks to filter, find, or show packets. It does not change packet capture or TCP Viewer's Filter field. Supports bounded AND/OR filters, protocol, domain, packet ID, and stream constraints; results are paginated and newest-first by default.",
             inputSchema: packetQuerySchema(),
+            title: "Query Packets",
             annotations: readOnlyAnnotations,
             outputSchema: objectOutputSchema
         ),
         Tool(
             name: TCPViewerMCPCommand.summarizeCapture.rawValue,
-            title: "Summarize Capture",
             description: "Aggregate packet, byte, protocol, domain, client, and time-range statistics over a bounded filtered capture window.",
             inputSchema: packetQuerySchema(includePagination: false),
+            title: "Summarize Capture",
             annotations: readOnlyAnnotations,
             outputSchema: objectOutputSchema
         ),
@@ -93,17 +93,17 @@ enum TCPViewerMCPToolCatalog {
         ),
         Tool(
             name: TCPViewerMCPCommand.listStreamPackets.rawValue,
-            title: "List Stream Packets",
             description: "List packets in one TCP or UDP stream with the same bounded filters and pagination as query_packets.",
             inputSchema: packetQuerySchema(required: ["stream_id"]),
+            title: "List Stream Packets",
             annotations: readOnlyAnnotations,
             outputSchema: objectOutputSchema
         ),
         Tool(
             name: TCPViewerMCPCommand.exportPackets.rawValue,
-            title: "Export Packets",
             description: "Export selected or filtered packets to a PCAP or PCAPNG file at an explicit absolute path. Existing files require overwrite=true.",
             inputSchema: exportSchema(),
+            title: "Export Packets",
             annotations: .init(
                 title: "Export Packets",
                 readOnlyHint: false,
@@ -135,12 +135,12 @@ enum TCPViewerMCPToolCatalog {
         controlTool(.stopCapture, title: "Stop Capture", description: "Stop the active live capture.", properties: [:]),
         Tool(
             name: TCPViewerMCPCommand.clearPackets.rawValue,
-            title: "Clear Packets",
             description: "Remove every packet from the active TCP Viewer window. Requires confirm=true.",
             inputSchema: objectSchema(
                 properties: ["confirm": .object(["type": "boolean", "description": "Must be true to clear packets."])],
                 required: ["confirm"]
             ),
+            title: "Clear Packets",
             annotations: .init(
                 title: "Clear Packets",
                 readOnlyHint: false,
@@ -300,9 +300,9 @@ enum TCPViewerMCPToolCatalog {
     ) -> Tool {
         Tool(
             name: command.rawValue,
-            title: title,
             description: description,
             inputSchema: objectSchema(properties: properties, required: required, includesTarget: command.acceptsTarget),
+            title: title,
             annotations: readOnlyAnnotations,
             outputSchema: objectOutputSchema
         )
@@ -318,9 +318,9 @@ enum TCPViewerMCPToolCatalog {
     ) -> Tool {
         Tool(
             name: command.rawValue,
-            title: title,
             description: description,
             inputSchema: objectSchema(properties: properties, required: required, includesTarget: command.acceptsTarget),
+            title: title,
             annotations: .init(
                 title: title,
                 readOnlyHint: false,

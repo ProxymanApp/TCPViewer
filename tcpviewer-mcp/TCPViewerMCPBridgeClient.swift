@@ -115,8 +115,6 @@ private extension TCPViewerMCPValue {
             self = .double(value)
         case .string(let value):
             self = .string(value)
-        case .data(_, let value):
-            self = .string(value.base64EncodedString())
         case .array(let values):
             self = .array(values.map(TCPViewerMCPValue.init(mcpValue:)))
         case .object(let values):

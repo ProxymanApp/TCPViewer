@@ -714,15 +714,14 @@
 				"$(PROJECT_DIR)/Vendor/Wireshark/COPYING",
 				"$(PROJECT_DIR)/Vendor/Wireshark/README.md",
 				"$(PROJECT_DIR)/Vendor/HexFiend/License.txt",
-				"$(PROJECT_DIR)/ThirdPartyLicenses/EventSource-LICENSE.md",
 				"$(PROJECT_DIR)/ThirdPartyLicenses/MCP-Swift-SDK-LICENSE.txt",
-				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftAtomics-LICENSE.txt",
-				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftCollections-LICENSE.txt",
+				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftCrypto-LICENSE.txt",
+				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftCrypto-NOTICE.txt",
 				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftLog-LICENSE.txt",
 				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftLog-NOTICE.txt",
-				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftNIO-LICENSE.txt",
-				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftNIO-NOTICE.txt",
 				"$(PROJECT_DIR)/ThirdPartyLicenses/SwiftSystem-LICENSE.txt",
+				"$(PROJECT_DIR)/ThirdPartyLicenses/Yams-LICENSE.txt",
+				"$(PROJECT_DIR)/ThirdPartyLicenses/libyaml-LICENSE.txt",
 				"$(PROJECT_DIR)/scripts/stage-open-source-notices.sh",
 			);
 			name = "Stage Open Source Notices";
@@ -1667,7 +1666,7 @@
 			repositoryURL = "https://github.com/modelcontextprotocol/swift-sdk.git";
 			requirement = {
 				kind = exactVersion;
-				version = 0.12.1;
+				version = "1.0.0-rc.1";
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
