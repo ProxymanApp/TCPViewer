@@ -4484,10 +4484,24 @@ struct TCPViewerAutomationCommandTests {
     private func route(_ owner: TCPViewerWindowController, _ command: TCPViewerMCPCommand,
                        _ params: [String: TCPViewerMCPValue] = [:], redaction: @escaping () -> Bool = { false }) async -> TCPViewerMCPResponse {
         let source = TCPViewerWorkspaceAutomationSource(windowController: owner)
-        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, requiresAuthorizedLicense: false, redactionEnabled: redaction)
+        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, metersFreeCalls: false, redactionEnabled: redaction)
         return await withCheckedContinuation { continuation in
             router.route(TCPViewerMCPRequest(command: command.rawValue, params: params)) { continuation.resume(returning: $0) }
         }
+    }
+
+    @Test func workspaceCommandUsesOneFreeCallThroughTheNestedRouter() async {
+        let owner = makeOwner(authorized: false)
+        defer { owner.window?.close() }
+        let source = TCPViewerWorkspaceAutomationSource(windowController: owner)
+        let allowance = TCPViewerMCPFreeCallAllowance(limit: 1)
+        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, isLicenseAuthorized: { false },
+                                               freeCallAllowance: allowance, redactionEnabled: { false })
+        // query_packets resolves a workspace and re-routes through a nested router; counting twice would fail here.
+        let query = await routeMCP(router, command: .queryPackets)
+        #expect(query.success, "\(query.error ?? "")")
+        #expect(allowance.remainingCount == 0)
+        #expect(!(await routeMCP(router, command: .queryPackets)).success)
     }
 
     @Test func dormantTabsKeepIDsAndStateWithoutConstructingViewsOrChangingSelection() async throws {
@@ -4750,7 +4764,7 @@ struct TCPViewerAutomationCommandTests {
         let second = try owner.createAutomationTab(selecting: false)
         let worker = DispatchQueue(label: "automation-held-query")
         let source = TCPViewerWorkspaceAutomationSource(windowController: owner)
-        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, requiresAuthorizedLicense: false, redactionEnabled: { false }, workerQueue: worker)
+        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, metersFreeCalls: false, redactionEnabled: { false }, workerQueue: worker)
         for replacesSource in [false, true] {
             let gate = DispatchSemaphore(value: 0)
             worker.async { gate.wait() }
@@ -4813,7 +4827,7 @@ struct TCPViewerAutomationCommandTests {
         defer { owner.window?.close() }
         let target = try owner.createAutomationTab(selecting: false)
         let source = TCPViewerWorkspaceAutomationSource(windowController: owner)
-        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, requiresAuthorizedLicense: false, redactionEnabled: { false })
+        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, metersFreeCalls: false, redactionEnabled: { false })
         var result: TCPViewerMCPResponse?
         var completionCount = 0
         router.route(.init(command: "import_capture", params: ["paths": .array([.string(file.path)]), "tab_id": .string(target.id.uuidString), "confirm": .bool(true)])) {
@@ -4903,7 +4917,7 @@ struct TCPViewerAutomationCommandTests {
         var redacts = false
         var result: TCPViewerMCPResponse?
         let bridgeSource = TCPViewerWorkspaceAutomationSource(windowController: owner)
-        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { bridgeSource }, requiresAuthorizedLicense: false, redactionEnabled: { redacts })
+        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { bridgeSource }, metersFreeCalls: false, redactionEnabled: { redacts })
         router.route(.init(command: "follow_stream", params: ["tab_id": .string(tab.id.uuidString), "packet_id": .string(String(packet.id)),
                                                             "protocol": .string(transport == .udp ? "auto" : "tcp")])) { result = $0 }
         for _ in 0..<200 where document.followProtocols.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
@@ -4967,7 +4981,7 @@ struct TCPViewerAutomationCommandTests {
     private func routeDiff(_ owner: TCPViewerWindowController, _ diff: DiffPoolAutomation, _ command: TCPViewerMCPCommand,
                            _ params: [String: TCPViewerMCPValue] = [:], redaction: Bool = false) async -> TCPViewerMCPResponse {
         let source = TCPViewerWorkspaceAutomationSource(windowController: owner)
-        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, requiresAuthorizedLicense: false,
+        let router = TCPViewerMCPCommandRouter(dataSourceProvider: { source }, metersFreeCalls: false,
                                                redactionEnabled: { redaction }, diffAutomation: { diff })
         return await withCheckedContinuation { continuation in
             router.route(TCPViewerMCPRequest(command: command.rawValue, params: params)) { continuation.resume(returning: $0) }

@@ -1,6 +1,6 @@
 # TCP Viewer MCP commands
 
-MCP and `tcpviewer-cli` use the same app command handlers. MCP requires TCP Viewer to be running with PRO authorization and MCP Server enabled. The CLI keeps its existing background launch and licensing behavior.
+MCP and `tcpviewer-cli` use the same app command handlers. MCP requires TCP Viewer to be running with MCP Server enabled. Without PRO, MCP clients get 50 free tool calls each time TCP Viewer launches; PRO unlocks unlimited tool calls. `get_app_status` reports `free_tool_calls_remaining` while unlicensed. The CLI keeps its existing background launch and licensing behavior.
 
 Start with `list_workspaces` or `list_tabs` to discover `workspace_id`, `tab_id`, and `pane_id`. Add these optional selectors to capture, packet, export, and analysis commands. Missing selectors use the current selection. Explicit targets preserve the selected tab and focused pane; invalid or stale IDs fail.
 

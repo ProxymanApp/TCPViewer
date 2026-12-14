@@ -277,7 +277,7 @@ struct TCPViewerLicenseView: View {
 
     private var headerSubtitle: String {
         if isPaywallMode {
-            return "Unlock unlimited Diff items, multiple tabs, and Split View."
+            return "Unlock unlimited Diff items, multiple tabs, Split View, and MCP tool calls."
         }
 
         return "Native packet capture and inspection for focused TCP/UDP workflows."
@@ -307,6 +307,7 @@ struct TCPViewerLicenseView: View {
             comparisonRow("Diff pool", free: "\(DiffPoolModel.freeEntryLimit) items", pro: "Unlimited")
             comparisonRow("Tabs", free: "1", pro: "Unlimited")
             comparisonRow("Split View", free: "—", pro: "✓")
+            comparisonRow("MCP tool calls", free: "\(TCPViewerMCPFreeCallAllowance.defaultLimit)", pro: "Unlimited")
         }
         .font(.system(size: 13))
         .padding(14)

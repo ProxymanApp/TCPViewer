@@ -19,7 +19,7 @@ enum TCPViewerMCPBridgeClientError: Error, LocalizedError {
         case .invalidHandshake(let message):
             return message
         case .appUnavailable:
-            return "TCP Viewer MCP is unavailable. Open TCP Viewer, activate PRO, and enable MCP Server in Settings."
+            return "TCP Viewer MCP is unavailable. Open TCP Viewer and enable MCP Server in Settings."
         case .invalidHTTPResponse:
             return "TCP Viewer returned an invalid MCP bridge response."
         case .rejected(let message):

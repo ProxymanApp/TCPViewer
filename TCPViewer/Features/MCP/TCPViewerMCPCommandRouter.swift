@@ -16,7 +16,7 @@ protocol TCPViewerMCPCommandRouting: AnyObject {
 enum TCPViewerMCPCommandRouterError: Error, LocalizedError {
     case invalidParameter(String)
     case noActiveWindow
-    case proRequired
+    case freeCallsUsedUp(limit: Int)
     case rawBytesRequireRedactionDisabled
 
     var errorDescription: String? {
@@ -25,8 +25,8 @@ enum TCPViewerMCPCommandRouterError: Error, LocalizedError {
             return message
         case .noActiveWindow:
             return "Open a TCP Viewer window before using packet or capture tools."
-        case .proRequired:
-            return "TCP Viewer MCP is a PRO feature. Activate a valid license in TCP Viewer to continue."
+        case .freeCallsUsedUp(let limit):
+            return "You've used all \(limit) free TCP Viewer MCP tool calls. Unlock TCP Viewer PRO for unlimited tool calls, or relaunch TCP Viewer to get \(limit) more."
         case .rawBytesRequireRedactionDisabled:
             return "Raw packet bytes are unavailable while sensitive-data redaction is enabled. Disable redaction in MCP Settings only when it is safe to share the full capture."
         }
@@ -114,7 +114,9 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
     private let resolvesWorkspace: Bool
     private let dataSourceProvider: () -> (any TCPViewerMCPDataSource)?
     private let isLicenseAuthorized: () -> Bool
-    private let requiresAuthorizedLicense: Bool
+    // MCP meters unlicensed calls against the free allowance; the CLI keeps its own licensing.
+    private let metersFreeCalls: Bool
+    private let freeCallAllowance: TCPViewerMCPFreeCallAllowance
     private let redactionEnabled: () -> Bool
     private let diffAutomation: () -> DiffPoolAutomation?
     private let versionProvider: () -> TCPViewerLicenseAppVersion
@@ -131,7 +133,8 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
         isLicenseAuthorized: @escaping () -> Bool = {
             TCPViewerLicenseService.shared.isLicenseAuthorized
         },
-        requiresAuthorizedLicense: Bool = true,
+        metersFreeCalls: Bool = true,
+        freeCallAllowance: TCPViewerMCPFreeCallAllowance = .shared,
         redactionEnabled: @escaping () -> Bool = {
             (NSApp.delegate as? AppDelegate)?.appConfiguration.mcpRedactsSensitiveData ?? true
         },
@@ -149,7 +152,8 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
         self.resolvesWorkspace = resolvesWorkspace
         self.dataSourceProvider = dataSourceProvider
         self.isLicenseAuthorized = isLicenseAuthorized
-        self.requiresAuthorizedLicense = requiresAuthorizedLicense
+        self.metersFreeCalls = metersFreeCalls
+        self.freeCallAllowance = freeCallAllowance
         self.redactionEnabled = redactionEnabled
         self.diffAutomation = diffAutomation
         self.versionProvider = versionProvider
@@ -161,18 +165,28 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
 
     // Route one authenticated bridge request and keep all controller access on the main thread.
     func route(_ request: TCPViewerMCPRequest, completion: @escaping (TCPViewerMCPResponse) -> Void) {
+        route(request, countsFreeCall: metersFreeCalls, completion: completion)
+    }
+
+    // A nested workspace router passes countsFreeCall: false because the outer route already counted the call.
+    private func route(
+        _ request: TCPViewerMCPRequest,
+        countsFreeCall: Bool,
+        completion: @escaping (TCPViewerMCPResponse) -> Void
+    ) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async {
-                self.route(request, completion: completion)
+                self.route(request, countsFreeCall: countsFreeCall, completion: completion)
             }
-            return
-        }
-        guard !requiresAuthorizedLicense || isLicenseAuthorized() else {
-            completion(failure(TCPViewerMCPCommandRouterError.proRequired))
             return
         }
         guard let command = TCPViewerMCPCommand(rawValue: request.command) else {
             completion(.failure("Unsupported MCP command."))
+            return
+        }
+        // Without PRO, each MCP tool call uses one free call.
+        if countsFreeCall, !isLicenseAuthorized(), !freeCallAllowance.consume() {
+            completion(failure(TCPViewerMCPCommandRouterError.freeCallsUsedUp(limit: freeCallAllowance.limit)))
             return
         }
 
@@ -195,11 +209,12 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
                 let router = TCPViewerMCPCommandRouter(
                     resolvesWorkspace: false, dataSourceProvider: { source },
                     isLicenseAuthorized: self.isLicenseAuthorized,
-                    requiresAuthorizedLicense: self.requiresAuthorizedLicense,
+                    metersFreeCalls: self.metersFreeCalls,
+                    freeCallAllowance: self.freeCallAllowance,
                     redactionEnabled: self.redactionEnabled, versionProvider: self.versionProvider,
                     exportPathPolicy: self.exportPathPolicy, workerQueue: self.workerQueue, redactor: self.redactor
                 )
-                router.route(request, completion: done)
+                router.route(request, countsFreeCall: false, completion: done)
             }
             return
         }
@@ -266,16 +281,21 @@ final class TCPViewerMCPCommandRouter: TCPViewerMCPCommandRouting {
         DispatchQueue.main.async {
             let version = self.versionProvider()
             let snapshot = self.dataSourceProvider()?.mcpWorkspaceSnapshot()
-            completion(.success([
+            let isAuthorized = self.isLicenseAuthorized()
+            var status: [String: TCPViewerMCPValue] = [
                 "app": .string("TCP Viewer"),
                 "version": .string(version.appVersion),
                 "build": .string(version.buildNumber),
-                "pro_authorized": .bool(self.isLicenseAuthorized()),
+                "pro_authorized": .bool(isAuthorized),
                 "redaction_enabled": .bool(self.redactionEnabled()),
                 "has_active_window": .bool(snapshot != nil),
                 "capture_phase": .string(snapshot?.capturePhase ?? "unavailable"),
                 "packet_count": .int(snapshot?.totalPacketCount ?? 0),
-            ]))
+            ]
+            if self.metersFreeCalls && !isAuthorized {
+                status["free_tool_calls_remaining"] = .int(self.freeCallAllowance.remainingCount)
+            }
+            completion(.success(status))
         }
     }
 

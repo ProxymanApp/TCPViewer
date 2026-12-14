@@ -18,11 +18,13 @@ private enum TCPViewerMCPSettingsLayout {
 struct TCPViewerMCPSettingsView: View {
     let configuration: AppConfiguration
     let server: TCPViewerMCPHTTPServer
+    let freeCallAllowance: TCPViewerMCPFreeCallAllowance
 
     @State private var isServerEnabled: Bool
     @State private var redactsSensitiveData: Bool
     @State private var isLicenseAuthorized: Bool
     @State private var serverState: TCPViewerMCPHTTPServerState
+    @State private var freeCallsRemaining: Int
     @State private var selectedClient = TCPViewerMCPClientConfiguration.codex
     @State private var copiedClient: TCPViewerMCPClientConfiguration?
     @State private var observers: [NSObjectProtocol] = []
@@ -32,15 +34,18 @@ struct TCPViewerMCPSettingsView: View {
     init(
         configuration: AppConfiguration,
         server: TCPViewerMCPHTTPServer = .shared,
+        freeCallAllowance: TCPViewerMCPFreeCallAllowance = .shared,
         installConfiguration: TCPViewerMCPInstallConfiguration = TCPViewerMCPInstallConfiguration()
     ) {
         self.configuration = configuration
         self.server = server
+        self.freeCallAllowance = freeCallAllowance
         self.installConfiguration = installConfiguration
         self._isServerEnabled = State(initialValue: configuration.isMCPServerEnabled)
         self._redactsSensitiveData = State(initialValue: configuration.mcpRedactsSensitiveData)
         self._isLicenseAuthorized = State(initialValue: TCPViewerLicenseService.shared.isLicenseAuthorized)
         self._serverState = State(initialValue: server.state)
+        self._freeCallsRemaining = State(initialValue: freeCallAllowance.remainingCount)
     }
 
     var body: some View {
@@ -78,15 +83,8 @@ struct TCPViewerMCPSettingsView: View {
                     TCPViewerSettingsText("Enable MCP Server")
                 }
                 .font(.body.weight(.medium))
-                .disabled(!isLicenseAuthorized)
 
                 Spacer()
-
-                if !isLicenseAuthorized {
-                    Label("PRO", systemImage: "lock.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.orange)
-                }
             }
 
             TCPViewerSettingsText("Start a secure local HTTP bridge for Model Context Protocol clients. MCP clients authenticate through a private per-launch key.")
@@ -100,13 +98,10 @@ struct TCPViewerMCPSettingsView: View {
                 Text(statusTitle)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(statusColor)
+            }
 
-                if !isLicenseAuthorized {
-                    Button("Unlock TCP Viewer PRO") {
-                        showPaywall()
-                    }
-                    .buttonStyle(.link)
-                }
+            if !isLicenseAuthorized {
+                freeCallsRow
             }
 
             TCPViewerSettingsText("MCP Configuration")
@@ -156,6 +151,26 @@ struct TCPViewerMCPSettingsView: View {
             Text(installConfiguration.detail(for: selectedClient))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    // Free plan: show how many MCP tool calls are left this launch and offer PRO for unlimited calls.
+    private var freeCallsRow: some View {
+        let isUsedUp = freeCallsRemaining <= 0
+        let color: Color = isUsedUp ? .orange : .secondary
+        return HStack(spacing: 8) {
+            Image(systemName: isUsedUp ? "exclamationmark.circle.fill" : "gift")
+                .foregroundStyle(color)
+            Text(isUsedUp
+                ? "Free tool calls used up. Relaunch TCP Viewer to reset."
+                : "\(freeCallsRemaining) of \(freeCallAllowance.limit) free tool calls left. Relaunch TCP Viewer to reset.")
+                .font(.callout)
+                .foregroundStyle(color)
+
+            Button("Unlock PRO for Unlimited Calls") {
+                showPaywall()
+            }
+            .buttonStyle(.link)
         }
     }
 
@@ -215,9 +230,6 @@ struct TCPViewerMCPSettingsView: View {
     }
 
     private var statusTitle: String {
-        guard isLicenseAuthorized else {
-            return "Requires TCP Viewer PRO"
-        }
         switch serverState {
         case .stopped:
             return isServerEnabled ? "Stopped" : "Disabled"
@@ -239,7 +251,7 @@ struct TCPViewerMCPSettingsView: View {
         case .failed:
             return "exclamationmark.triangle.fill"
         case .stopped:
-            return isLicenseAuthorized ? "xmark.circle.fill" : "lock.fill"
+            return "xmark.circle.fill"
         }
     }
 
@@ -268,6 +280,7 @@ struct TCPViewerMCPSettingsView: View {
         redactsSensitiveData = configuration.mcpRedactsSensitiveData
         isLicenseAuthorized = TCPViewerLicenseService.shared.isLicenseAuthorized
         serverState = server.state
+        freeCallsRemaining = freeCallAllowance.remainingCount
     }
 
     // Observe app-owned state directly without introducing Combine into the production target.
@@ -298,7 +311,14 @@ struct TCPViewerMCPSettingsView: View {
             isServerEnabled = configuration.isMCPServerEnabled
             redactsSensitiveData = configuration.mcpRedactsSensitiveData
         }
-        observers = [serverObserver, licenseObserver, configurationObserver]
+        let freeCallsObserver = center.addObserver(
+            forName: TCPViewerMCPFreeCallAllowance.didChangeNotification,
+            object: freeCallAllowance,
+            queue: .main
+        ) { _ in
+            freeCallsRemaining = freeCallAllowance.remainingCount
+        }
+        observers = [serverObserver, licenseObserver, configurationObserver, freeCallsObserver]
     }
 
     private func stopObserving() {
